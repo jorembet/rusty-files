@@ -1,0 +1,1196 @@
+use crate::gui::network::NetworkSession;
+use crate::net::{ConnectionConfig, Protocol};
+use crate::{copy_path, hash_file, move_path, remove_path, Result, RustyError};
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+const PREVIEW_LIMIT: usize = 64 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct FileEntry {
+    pub name: String,
+    pub path: PathBuf,
+    pub is_dir: bool,
+    pub is_symlink: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Name,
+    Size,
+    Modified,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone)]
+pub enum InputAction {
+    NewFolder,
+    NewFile,
+    Rename(PathBuf),
+}
+
+#[derive(Debug, Clone)]
+pub enum Dialog {
+    None,
+    ConfirmDelete {
+        paths: Vec<PathBuf>,
+    },
+    Input {
+        title: String,
+        label: String,
+        value: String,
+        action: InputAction,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum Clipboard {
+    #[default]
+    Empty,
+    Copy(Vec<PathBuf>),
+    Cut(Vec<PathBuf>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyAction {
+    Up,
+    Down,
+    Enter,
+    Back,
+    Delete,
+    Rename,
+    Copy,
+    Cut,
+    Paste,
+    Escape,
+}
+
+#[derive(Debug, Clone)]
+pub struct SavedConnection {
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    pub port: String,
+    pub username: String,
+    pub password: String,
+    pub share: String,
+    pub start_path: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct NetworkDialogState {
+    pub name: String,
+    pub protocol: Protocol,
+    pub host: String,
+    pub port: String,
+    pub username: String,
+    pub password: String,
+    pub share: String,
+    pub start_path: String,
+    pub saved: Vec<SavedConnection>,
+    pub selected_saved: Option<usize>,
+}
+
+impl Default for NetworkDialogState {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            protocol: Protocol::Sftp,
+            host: String::new(),
+            port: "22".to_string(),
+            username: String::new(),
+            password: String::new(),
+            share: String::new(),
+            start_path: "/".to_string(),
+            saved: load_saved_connections(),
+            selected_saved: None,
+        }
+    }
+}
+
+fn connections_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(
+        PathBuf::from(home)
+            .join(".config")
+            .join("rusty-files")
+            .join("connections.tsv"),
+    )
+}
+
+fn esc(s: &str) -> String {
+    s.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r")
+}
+
+fn unesc(s: &str) -> String {
+    let mut out = String::new();
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('t') => out.push('\t'),
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('\\') => out.push('\\'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub fn load_saved_connections() -> Vec<SavedConnection> {
+    let Some(path) = connections_path() else {
+        return Vec::new();
+    };
+    let Ok(data) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in data.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<String> = line.split('\t').map(unesc).collect();
+        if parts.len() < 8 {
+            continue;
+        }
+        let protocol = match parts[1].as_str() {
+            "SFTP" => Protocol::Sftp,
+            "FTP" => Protocol::Ftp,
+            "SMB" => Protocol::Smb,
+            _ => continue,
+        };
+        out.push(SavedConnection {
+            name: parts[0].clone(),
+            protocol,
+            host: parts[2].clone(),
+            port: parts[3].clone(),
+            username: parts[4].clone(),
+            password: parts[5].clone(),
+            share: parts[6].clone(),
+            start_path: parts[7].clone(),
+        });
+    }
+    out
+}
+
+pub fn save_connections(conns: &[SavedConnection]) -> Result<()> {
+    let Some(path) = connections_path() else {
+        return Err(RustyError::invalid("cannot determine config path"));
+    };
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| RustyError::io(parent, e))?;
+    }
+    let mut data = String::new();
+    for c in conns {
+        let proto = match c.protocol {
+            Protocol::Sftp => "SFTP",
+            Protocol::Ftp => "FTP",
+            Protocol::Smb => "SMB",
+        };
+        data.push_str(
+            &[
+                esc(&c.name),
+                esc(proto),
+                esc(&c.host),
+                esc(&c.port),
+                esc(&c.username),
+                esc(&c.password),
+                esc(&c.share),
+                esc(&c.start_path),
+            ]
+            .join("\t"),
+        );
+        data.push('\n');
+    }
+    std::fs::write(&path, data).map_err(|e| RustyError::io(&path, e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+pub struct FileManager {
+    pub current: PathBuf,
+    pub local_current: PathBuf,
+    pub history: Vec<PathBuf>,
+    pub history_index: usize,
+    pub entries: Vec<FileEntry>,
+    pub selected: Option<PathBuf>,
+    pub path_input: String,
+    pub search: String,
+    pub show_hidden: bool,
+    pub sort_key: SortKey,
+    pub sort_order: SortOrder,
+    pub status: String,
+    pub error: Option<String>,
+    pub dialog: Dialog,
+    pub clipboard: Clipboard,
+    pub show_details: bool,
+    pub details_hash: Option<String>,
+    pub details_preview: Option<String>,
+    pub network: Option<NetworkSession>,
+    pub network_dialog: Option<NetworkDialogState>,
+}
+
+impl FileManager {
+    pub fn new(start: impl Into<PathBuf>) -> Self {
+        let current = start.into();
+        let mut app = Self {
+            path_input: current.to_string_lossy().into_owned(),
+            local_current: current.clone(),
+            history: vec![current.clone()],
+            history_index: 0,
+            current,
+            entries: Vec::new(),
+            selected: None,
+            search: String::new(),
+            show_hidden: false,
+            sort_key: SortKey::Name,
+            sort_order: SortOrder::Asc,
+            status: "Ready".to_string(),
+            error: None,
+            dialog: Dialog::None,
+            clipboard: Clipboard::Empty,
+            show_details: true,
+            details_hash: None,
+            details_preview: None,
+            network: None,
+            network_dialog: None,
+        };
+        if let Err(e) = app.load() {
+            app.set_error(e);
+        }
+        app
+    }
+
+    pub fn is_remote(&self) -> bool {
+        self.network.is_some()
+    }
+
+    pub fn location_label(&self) -> String {
+        if let Some(net) = &self.network {
+            format!("{} {}", net.config.display_name(), net.path)
+        } else {
+            self.current.display().to_string()
+        }
+    }
+
+    pub fn set_error(&mut self, error: impl std::fmt::Display) {
+        self.error = Some(error.to_string());
+    }
+
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    pub fn load(&mut self) -> Result<()> {
+        if self.network.is_some() {
+            return self.load_remote();
+        }
+        let mut entries = Vec::new();
+        for item in fs::read_dir(&self.current).map_err(|e| RustyError::io(&self.current, e))? {
+            let item = item.map_err(|e| RustyError::io(&self.current, e))?;
+            let path = item.path();
+            let m = match fs::symlink_metadata(&path) {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
+            let name = item.file_name().to_string_lossy().into_owned();
+            entries.push(FileEntry {
+                name,
+                path,
+                is_dir: m.is_dir(),
+                is_symlink: m.file_type().is_symlink(),
+                size: m.len(),
+                modified: m.modified().ok(),
+            });
+        }
+        self.entries = entries;
+        self.sort_entries();
+        self.refresh_details();
+        self.status = format!("{} items in {}", self.entries.len(), self.current.display());
+        Ok(())
+    }
+
+    fn load_remote(&mut self) -> Result<()> {
+        let Some(net) = &mut self.network else {
+            return Ok(());
+        };
+        let items = net.list()?;
+        let mut entries = Vec::new();
+        for item in items {
+            entries.push(FileEntry {
+                name: item.name.clone(),
+                path: PathBuf::from(&item.path),
+                is_dir: item.is_dir,
+                is_symlink: false,
+                size: item.size,
+                modified: item
+                    .modified
+                    .map(std::time::Duration::from_secs)
+                    .map(|d| std::time::UNIX_EPOCH + d),
+            });
+        }
+        self.entries = entries;
+        self.path_input = net.path.clone();
+        self.sort_entries();
+        self.refresh_details();
+        let label = self.location_label();
+        self.status = format!("{} items in {}", self.entries.len(), label);
+        Ok(())
+    }
+
+    pub fn sort_entries(&mut self) {
+        let key = self.sort_key;
+        let order = self.sort_order;
+        self.entries.sort_by(|a, b| {
+            let ord = match key {
+                SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+                SortKey::Size => a.size.cmp(&b.size),
+                SortKey::Modified => a.modified.cmp(&b.modified),
+            };
+            let ord = ord.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            match order {
+                SortOrder::Asc => ord,
+                SortOrder::Desc => ord.reverse(),
+            }
+        });
+        self.entries.sort_by_key(|e| !e.is_dir);
+    }
+
+    pub fn visible_entries(&self) -> Vec<&FileEntry> {
+        let needle = self.search.trim().to_lowercase();
+        self.entries
+            .iter()
+            .filter(|e| {
+                (self.show_hidden || !e.name.starts_with('.'))
+                    && (needle.is_empty() || e.name.to_lowercase().contains(&needle))
+            })
+            .collect()
+    }
+
+    pub fn navigate(&mut self, path: impl Into<PathBuf>) {
+        let target = path.into();
+        if self.is_remote() {
+            let remote = target.to_string_lossy().replace('\\', "/");
+            if let Some(net) = &mut self.network {
+                net.navigate(remote);
+            }
+            self.selected = None;
+            self.details_hash = None;
+            self.details_preview = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+            return;
+        }
+        if target == self.current {
+            return;
+        }
+        self.history.truncate(self.history_index + 1);
+        self.history.push(target.clone());
+        self.history_index = self.history.len() - 1;
+        self.current = target;
+        self.path_input = self.current.to_string_lossy().into_owned();
+        self.selected = None;
+        self.details_hash = None;
+        self.details_preview = None;
+        if let Err(e) = self.load() {
+            self.set_error(e);
+        }
+    }
+
+    pub fn go_up(&mut self) {
+        if self.is_remote() {
+            if let Some(net) = &mut self.network {
+                net.go_up();
+            }
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+            return;
+        }
+        if let Some(parent) = self.current.parent() {
+            self.navigate(parent.to_path_buf());
+        }
+    }
+
+    pub fn go_back(&mut self) {
+        if self.is_remote() {
+            if let Some(net) = &mut self.network {
+                net.go_back();
+            }
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+            return;
+        }
+        if self.history_index > 0 {
+            self.history_index -= 1;
+            self.current = self.history[self.history_index].clone();
+            self.path_input = self.current.to_string_lossy().into_owned();
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if self.is_remote() {
+            if let Some(net) = &mut self.network {
+                net.go_forward();
+            }
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+            return;
+        }
+        if self.history_index + 1 < self.history.len() {
+            self.history_index += 1;
+            self.current = self.history[self.history_index].clone();
+            self.path_input = self.current.to_string_lossy().into_owned();
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+        }
+    }
+
+    pub fn select_history(&mut self, index: usize) {
+        if self.is_remote() {
+            if let Some(net) = &mut self.network {
+                if index < net.history.len() {
+                    net.history_index = index;
+                    net.path = net.history[index].clone();
+                }
+            }
+            self.selected = None;
+            if let Err(e) = self.load() {
+                self.set_error(e);
+            }
+            return;
+        }
+        if index >= self.history.len() {
+            return;
+        }
+        self.history_index = index;
+        self.current = self.history[index].clone();
+        self.path_input = self.current.to_string_lossy().into_owned();
+        self.selected = None;
+        if let Err(e) = self.load() {
+            self.set_error(e);
+        }
+    }
+
+    pub fn navigate_from_input(&mut self) {
+        let raw = self.path_input.trim();
+        if raw.is_empty() {
+            return;
+        }
+        if self.is_remote() {
+            let path = if raw.starts_with('/') {
+                raw.to_string()
+            } else {
+                let base = self
+                    .network
+                    .as_ref()
+                    .map(|n| n.path.as_str())
+                    .unwrap_or("/");
+                format!("{}/{}", base.trim_end_matches('/'), raw)
+            };
+            self.navigate(PathBuf::from(path));
+            return;
+        }
+        let path = PathBuf::from(raw);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            self.current.join(path)
+        };
+        self.navigate(path);
+    }
+
+    pub fn select_relative(&mut self, delta: isize) {
+        let visible = self.visible_entries();
+        if visible.is_empty() {
+            return;
+        }
+        let current_index = self
+            .selected
+            .as_ref()
+            .and_then(|sel| visible.iter().position(|e| &e.path == sel))
+            .map(|i| i as isize);
+        let next = match current_index {
+            Some(i) => (i + delta).clamp(0, visible.len() as isize - 1) as usize,
+            None if delta > 0 => 0,
+            None => visible.len() - 1,
+        };
+        self.selected = Some(visible[next].path.clone());
+        self.refresh_details();
+    }
+
+    pub fn refresh_details(&mut self) {
+        self.details_hash = None;
+        self.details_preview = None;
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if self.is_remote() {
+            let remote = path.to_string_lossy().to_string();
+            let is_dir = self.entries.iter().any(|e| e.path == path && e.is_dir);
+            if is_dir {
+                return;
+            }
+            let size = self
+                .entries
+                .iter()
+                .find(|e| e.path == path)
+                .map(|e| e.size)
+                .unwrap_or(0);
+            if size > PREVIEW_LIMIT as u64 {
+                self.details_preview = Some("<file too large for preview>".to_string());
+                return;
+            }
+            let Some(net) = &mut self.network else {
+                return;
+            };
+            if let Ok(data) = net.read(&remote) {
+                if data.len() <= PREVIEW_LIMIT {
+                    self.details_preview = Some(match String::from_utf8(data) {
+                        Ok(text) => text,
+                        Err(_) => "<binary file>".to_string(),
+                    });
+                } else {
+                    self.details_preview = Some("<file too large for preview>".to_string());
+                }
+            }
+            return;
+        }
+        let meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => return,
+        };
+        if !meta.is_dir() && meta.len() <= PREVIEW_LIMIT as u64 {
+            if let Ok(mut file) = File::open(&path) {
+                let mut buf = Vec::new();
+                if file.read_to_end(&mut buf).is_ok() {
+                    self.details_preview = Some(match String::from_utf8(buf) {
+                        Ok(text) => text,
+                        Err(_) => "<binary file>".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn hash_selected(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if self.is_remote() {
+            let remote = path.to_string_lossy().to_string();
+            let is_dir = self.entries.iter().any(|e| e.path == path && e.is_dir);
+            if is_dir {
+                self.set_error(RustyError::invalid("cannot hash a directory"));
+                return;
+            }
+            let Some(net) = &mut self.network else {
+                return;
+            };
+            match net.read(&remote) {
+                Ok(data) => {
+                    self.details_hash = Some(crate::hash::sha256_hex(&data));
+                    self.status = "SHA-256 computed".to_string();
+                }
+                Err(e) => self.set_error(e),
+            }
+            return;
+        }
+        match hash_file(&path) {
+            Ok(digest) => {
+                self.details_hash = Some(digest);
+                self.status = "SHA-256 computed".to_string();
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn open_selected(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if path.is_dir() {
+            self.navigate(path);
+            return;
+        }
+        if self.is_remote() {
+            let remote = path.to_string_lossy().to_string();
+            if self.entries.iter().any(|e| e.path == path && e.is_dir) {
+                self.navigate(path);
+                return;
+            }
+            let name = remote.rsplit('/').next().unwrap_or("file");
+            let tmp = std::env::temp_dir().join("rusty-files-preview");
+            let _ = std::fs::create_dir_all(&tmp);
+            let local = tmp.join(name);
+            let Some(net) = &mut self.network else {
+                return;
+            };
+            match net.read(&remote) {
+                Ok(data) => {
+                    if let Err(e) =
+                        std::fs::write(&local, data).map_err(|e| RustyError::io(&local, e))
+                    {
+                        self.set_error(e);
+                        return;
+                    }
+                    match open_external(&local) {
+                        Ok(()) => self.status = format!("Opened remote {}", remote),
+                        Err(e) => self.set_error(e),
+                    }
+                }
+                Err(_) => {
+                    self.navigate(path);
+                }
+            }
+            return;
+        }
+        match open_external(&path) {
+            Ok(()) => self.status = format!("Opened {}", path.display()),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn request_delete_selected(&mut self) {
+        let paths: Vec<PathBuf> = self
+            .selected
+            .iter()
+            .filter(|p| !is_unsafe_root(p))
+            .cloned()
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        self.dialog = Dialog::ConfirmDelete { paths };
+    }
+
+    pub fn confirm_delete(&mut self, recursive: bool) {
+        let Dialog::ConfirmDelete { paths } = self.dialog.clone() else {
+            return;
+        };
+        let mut failed = None;
+        if self.is_remote() {
+            for path in &paths {
+                let remote = path.to_string_lossy().to_string();
+                let is_dir = self.entries.iter().any(|e| e.path == *path && e.is_dir);
+                let result = if is_dir {
+                    self.network.as_mut().unwrap().remove_dir_recursive(&remote)
+                } else {
+                    self.network.as_mut().unwrap().remove_file(&remote)
+                };
+                if let Err(e) = result {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        } else {
+            for path in &paths {
+                if let Err(e) = remove_path(path, recursive, false) {
+                    failed = Some(e);
+                    break;
+                }
+            }
+        }
+        self.dialog = Dialog::None;
+        match failed {
+            None => {
+                self.status = format!("Deleted {} item(s)", paths.len());
+                self.selected = None;
+                if let Err(e) = self.load() {
+                    self.set_error(e);
+                }
+            }
+            Some(e) => self.set_error(e),
+        }
+    }
+
+    pub fn start_rename(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.dialog = Dialog::Input {
+            title: "Rename".to_string(),
+            label: "New name".to_string(),
+            value: name,
+            action: InputAction::Rename(path),
+        };
+    }
+
+    pub fn start_new_folder(&mut self) {
+        self.dialog = Dialog::Input {
+            title: "New Folder".to_string(),
+            label: "Folder name".to_string(),
+            value: String::new(),
+            action: InputAction::NewFolder,
+        };
+    }
+
+    pub fn start_new_file(&mut self) {
+        self.dialog = Dialog::Input {
+            title: "New File".to_string(),
+            label: "File name".to_string(),
+            value: String::new(),
+            action: InputAction::NewFile,
+        };
+    }
+
+    pub fn submit_input(&mut self, value: String) {
+        let action = match &self.dialog {
+            Dialog::Input { action, .. } => action.clone(),
+            _ => return,
+        };
+        let name = value.trim();
+        if name.is_empty()
+            || name.contains('/')
+            || name.contains('\\')
+            || name == "."
+            || name == ".."
+        {
+            self.set_error(RustyError::invalid("invalid name"));
+            return;
+        }
+        let result = match action {
+            InputAction::NewFolder => fs::create_dir(self.current.join(name))
+                .map_err(|e| RustyError::io(self.current.join(name), e)),
+            InputAction::NewFile => fs::File::create(self.current.join(name))
+                .map(|_| ())
+                .map_err(|e| RustyError::io(self.current.join(name), e)),
+            InputAction::Rename(path) => {
+                let dest = path.with_file_name(name);
+                if dest.exists() {
+                    Err(RustyError::AlreadyExists(dest))
+                } else {
+                    fs::rename(&path, &dest).map_err(|e| RustyError::io(&path, e))
+                }
+            }
+        };
+        self.dialog = Dialog::None;
+        match result {
+            Ok(()) => {
+                self.status = "Done".to_string();
+                if let Err(e) = self.load() {
+                    self.set_error(e);
+                }
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn copy_selected(&mut self) {
+        if let Some(path) = self.selected.clone() {
+            self.clipboard = Clipboard::Copy(vec![path]);
+            self.status = "Copied to clipboard".to_string();
+        }
+    }
+
+    pub fn cut_selected(&mut self) {
+        if let Some(path) = self.selected.clone() {
+            self.clipboard = Clipboard::Cut(vec![path]);
+            self.status = "Cut to clipboard".to_string();
+        }
+    }
+
+    pub fn paste(&mut self) {
+        let items = match self.clipboard.clone() {
+            Clipboard::Copy(items) => items,
+            Clipboard::Cut(items) => items,
+            Clipboard::Empty => return,
+        };
+        let is_cut = matches!(self.clipboard, Clipboard::Cut(_));
+        if self.is_remote() {
+            let base = self
+                .network
+                .as_ref()
+                .map(|n| n.path.clone())
+                .unwrap_or_else(|| "/".to_string());
+            for item in &items {
+                let name = item
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "item".to_string());
+                let dest = crate::net::join_remote(&base, &name);
+                let src = item.to_string_lossy().replace('\\', "/");
+                let result = if is_cut {
+                    self.network.as_mut().unwrap().rename(&src, &dest)
+                } else {
+                    let data = match self.network.as_mut().unwrap().read(&src) {
+                        Ok(d) => d,
+                        Err(e) => {
+                            self.set_error(e);
+                            return;
+                        }
+                    };
+                    self.network.as_mut().unwrap().write(&dest, &data)
+                };
+                if let Err(e) = result {
+                    self.set_error(e);
+                    return;
+                }
+            }
+        } else {
+            for item in &items {
+                let result = if is_cut {
+                    move_path(item, &self.current, false)
+                } else {
+                    copy_path(item, &self.current, true, false)
+                };
+                if let Err(e) = result {
+                    self.set_error(e);
+                    return;
+                }
+            }
+        }
+        if is_cut {
+            self.clipboard = Clipboard::Empty;
+        }
+        self.status = format!("Pasted {} item(s)", items.len());
+        if let Err(e) = self.load() {
+            self.set_error(e);
+        }
+    }
+
+    pub fn handle_key_action(&mut self, action: KeyAction) {
+        if !matches!(self.dialog, Dialog::None) || self.network_dialog.is_some() {
+            if action == KeyAction::Escape {
+                self.dialog = Dialog::None;
+                self.network_dialog = None;
+            }
+            return;
+        }
+        match action {
+            KeyAction::Up => self.select_relative(-1),
+            KeyAction::Down => self.select_relative(1),
+            KeyAction::Enter => self.open_selected(),
+            KeyAction::Back => self.go_up(),
+            KeyAction::Delete => self.request_delete_selected(),
+            KeyAction::Rename => self.start_rename(),
+            KeyAction::Copy => self.copy_selected(),
+            KeyAction::Cut => self.cut_selected(),
+            KeyAction::Paste => self.paste(),
+            KeyAction::Escape => {
+                self.selected = None;
+                self.refresh_details();
+            }
+        }
+    }
+
+    pub fn open_network_dialog(&mut self) {
+        self.network_dialog = Some(NetworkDialogState::default());
+    }
+
+    pub fn save_network_dialog(&mut self, dialog: &NetworkDialogState) {
+        let name = if dialog.name.trim().is_empty() {
+            format!("{}@{}", dialog.username.trim(), dialog.host.trim())
+        } else {
+            dialog.name.trim().to_string()
+        };
+        let mut saved = load_saved_connections();
+        let entry = SavedConnection {
+            name,
+            protocol: dialog.protocol,
+            host: dialog.host.trim().to_string(),
+            port: dialog.port.trim().to_string(),
+            username: dialog.username.clone(),
+            password: dialog.password.clone(),
+            share: dialog.share.clone(),
+            start_path: dialog.start_path.clone(),
+        };
+        if let Some(i) = saved.iter().position(|c| c.name == entry.name) {
+            saved[i] = entry;
+        } else {
+            saved.push(entry);
+        }
+        match save_connections(&saved) {
+            Ok(()) => {
+                self.status = format!("Saved {} connection(s)", saved.len());
+                if let Some(d) = &mut self.network_dialog {
+                    d.saved = saved;
+                }
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn delete_saved_network(&mut self, index: usize) {
+        let mut saved = load_saved_connections();
+        if index < saved.len() {
+            saved.remove(index);
+        }
+        match save_connections(&saved) {
+            Ok(()) => {
+                if let Some(d) = &mut self.network_dialog {
+                    d.saved = saved;
+                    d.selected_saved = None;
+                }
+                self.status = "Connection removed".to_string();
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn connect_network(&mut self, dialog: NetworkDialogState) {
+        let port = dialog
+            .port
+            .parse::<u16>()
+            .unwrap_or(dialog.protocol.default_port());
+        let config = ConnectionConfig {
+            protocol: dialog.protocol,
+            host: dialog.host.trim().to_string(),
+            port,
+            username: dialog.username.clone(),
+            password: dialog.password.clone(),
+            share: dialog.share.clone(),
+            secure_ftp: false,
+        };
+        if config.host.is_empty() {
+            self.set_error(RustyError::invalid("host is required"));
+            return;
+        }
+        let start = if dialog.start_path.trim().is_empty() {
+            "/".to_string()
+        } else {
+            dialog.start_path.trim().to_string()
+        };
+        match NetworkSession::connect(config, start) {
+            Ok(session) => {
+                self.local_current = self.current.clone();
+                self.network = Some(session);
+                self.network_dialog = None;
+                self.selected = None;
+                self.status = "Connected".to_string();
+                if let Err(e) = self.load() {
+                    self.set_error(e);
+                }
+            }
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn disconnect_network(&mut self) {
+        self.network = None;
+        self.current = self.local_current.clone();
+        self.path_input = self.current.to_string_lossy().into_owned();
+        self.selected = None;
+        self.details_hash = None;
+        self.details_preview = None;
+        self.status = "Disconnected".to_string();
+        if let Err(e) = self.load() {
+            self.set_error(e);
+        }
+    }
+
+    pub fn download_selected(&mut self) {
+        let Some(path) = self.selected.clone() else {
+            return;
+        };
+        if !self.is_remote() {
+            self.set_error(RustyError::invalid("download is available in remote mode"));
+            return;
+        }
+        let remote = path.to_string_lossy().to_string();
+        let dest = self.local_current.clone();
+        let Some(net) = &mut self.network else {
+            return;
+        };
+        match net.download_to_local(&remote, &dest) {
+            Ok(()) => self.status = format!("Downloaded to {}", dest.display()),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn upload_local_path(&mut self, local: &str) {
+        if !self.is_remote() {
+            self.set_error(RustyError::invalid("connect to a remote first"));
+            return;
+        }
+        let local = PathBuf::from(local.trim());
+        let remote_dir = self
+            .network
+            .as_ref()
+            .map(|n| n.path.clone())
+            .unwrap_or_else(|| "/".to_string());
+        let Some(net) = &mut self.network else {
+            return;
+        };
+        match net.upload_from_local(&local, &remote_dir) {
+            Ok(()) => self.status = format!("Uploaded {}", local.display()),
+            Err(e) => {
+                self.set_error(e);
+                return;
+            }
+        }
+        if let Err(e) = self.load() {
+            self.set_error(e);
+        }
+    }
+}
+
+fn is_unsafe_root(path: &Path) -> bool {
+    path == Path::new("/") || path.as_os_str().is_empty()
+}
+
+fn open_external(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    let program = "xdg-open";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(target_os = "windows")]
+    let program = "cmd /C start";
+
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("start")
+        .arg("")
+        .arg(path)
+        .status();
+    #[cfg(not(target_os = "windows"))]
+    let status = std::process::Command::new(program).arg(path).status();
+
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(RustyError::invalid(format!(
+            "{} failed with status {}",
+            program, s
+        ))),
+        Err(e) => Err(RustyError::io(path, e)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "rusty_gui_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn navigation_filtering_and_selection() {
+        let root = temp_root();
+        fs::create_dir(root.join("docs")).unwrap();
+        fs::write(root.join("notes.txt"), b"hello").unwrap();
+        fs::write(root.join(".secret"), b"hidden").unwrap();
+
+        let mut app = FileManager::new(&root);
+        assert_eq!(app.visible_entries().len(), 2);
+        app.select_relative(1);
+        assert!(app.selected.is_some());
+
+        app.search = "notes".to_string();
+        assert_eq!(app.visible_entries().len(), 1);
+        assert_eq!(app.visible_entries()[0].name, "notes.txt");
+
+        app.search.clear();
+        app.show_hidden = true;
+        assert_eq!(app.visible_entries().len(), 3);
+
+        app.selected = Some(root.join("docs").clone());
+        app.open_selected();
+        assert_eq!(app.current, root.join("docs"));
+        app.go_back();
+        assert_eq!(app.current, root);
+        app.go_forward();
+        assert_eq!(app.current, root.join("docs"));
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn create_rename_copy_and_delete() {
+        let root = temp_root();
+        let mut app = FileManager::new(&root);
+
+        app.start_new_folder();
+        app.submit_input("work".to_string());
+        assert!(root.join("work").is_dir());
+
+        app.start_new_file();
+        app.submit_input("a.txt".to_string());
+        assert!(root.join("a.txt").is_file());
+
+        app.selected = Some(root.join("a.txt"));
+        app.start_rename();
+        app.submit_input("b.txt".to_string());
+        assert!(!root.join("a.txt").exists());
+        assert!(root.join("b.txt").exists());
+
+        app.selected = Some(root.join("b.txt"));
+        app.copy_selected();
+        app.navigate(root.join("work"));
+        app.paste();
+        assert!(root.join("work/b.txt").exists());
+
+        app.selected = Some(root.join("work/b.txt"));
+        app.request_delete_selected();
+        app.confirm_delete(false);
+        assert!(!root.join("work/b.txt").exists());
+        assert!(root.join("b.txt").exists());
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn hash_selected_computes_digest() {
+        let root = temp_root();
+        let file = root.join("abc.txt");
+        fs::write(&file, b"abc").unwrap();
+        let mut app = FileManager::new(&root);
+        app.selected = Some(file);
+        app.hash_selected();
+        assert_eq!(
+            app.details_hash.as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

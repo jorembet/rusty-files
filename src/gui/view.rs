@@ -1,0 +1,543 @@
+use crate::gui::icons;
+use crate::gui::state::{Dialog, FileEntry, FileManager, KeyAction, SortKey, SortOrder};
+use crate::net::Protocol;
+use eframe::egui::{self, Align2, Color32, RichText, ScrollArea};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn render(app: &mut FileManager, ctx: &egui::Context) {
+    collect_shortcuts(app, ctx);
+
+    egui::TopBottomPanel::top("toolbar")
+        .frame(egui::Frame::none().fill(Color32::from_rgb(28, 31, 38)).inner_margin(egui::Margin::symmetric(14.0_f32, 10.0_f32)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Rusty Files").size(20.0).strong().color(Color32::from_rgb(235, 238, 245)));
+                ui.add_space(8.0_f32);
+                let mode = if app.is_remote() { "Network" } else { "Local" };
+                ui.label(RichText::new(mode).color(Color32::from_rgb(120, 190, 255)).strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if app.is_remote() {
+                        if ui.button("Disconnect").clicked() { app.disconnect_network(); }
+                        if ui.button("Download").clicked() { app.download_selected(); }
+                    }
+                    if ui.add(egui::Button::new(RichText::new("Connect Network").strong()).fill(Color32::from_rgb(58, 110, 170))).clicked() {
+                        app.open_network_dialog();
+                    }
+                });
+            });
+            ui.add_space(8.0_f32);
+            ui.horizontal(|ui| {
+                let nav = |ui: &mut egui::Ui, label: &str| ui.add_sized([42.0, 30.0], egui::Button::new(label));
+                if nav(ui, "◀").on_hover_text("Back").clicked() { app.go_back(); }
+                if nav(ui, "▶").on_hover_text("Forward").clicked() { app.go_forward(); }
+                if nav(ui, "▲").on_hover_text("Up").clicked() { app.go_up(); }
+                if nav(ui, "⟳").on_hover_text("Refresh").clicked() { app.clear_error(); if let Err(e) = app.load() { app.set_error(e); } }
+                ui.add_space(6.0_f32);
+                ui.label(RichText::new("Path").color(Color32::from_rgb(150, 160, 175)));
+                let path_response = ui.add(egui::TextEdit::singleline(&mut app.path_input).desired_width(ui.available_width() - 70.0).hint_text("Masukkan path lokal atau remote..."));
+                if path_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { app.navigate_from_input(); }
+                if ui.add_sized([56.0, 30.0], egui::Button::new("Go")).clicked() { app.navigate_from_input(); }
+            });
+            ui.add_space(8.0_f32);
+            ui.horizontal_wrapped(|ui| {
+                for (label, action) in [("New Folder", "mkdir"), ("New File", "touch"), ("Rename", "rename"), ("Copy", "copy"), ("Cut", "cut"), ("Paste", "paste"), ("Delete", "delete"), ("Open", "open"), ("SHA-256", "hash")] {
+                    let clicked = ui.button(label).clicked();
+                    if clicked {
+                        match action {
+                            "mkdir" => app.start_new_folder(),
+                            "touch" => app.start_new_file(),
+                            "rename" => app.start_rename(),
+                            "copy" => app.copy_selected(),
+                            "cut" => app.cut_selected(),
+                            "paste" => app.paste(),
+                            "delete" => app.request_delete_selected(),
+                            "open" => app.open_selected(),
+                            "hash" => app.hash_selected(),
+                            _ => {}
+                        }
+                    }
+                }
+                ui.separator();
+                ui.label(RichText::new("Search").color(Color32::from_rgb(150, 160, 175)));
+                ui.add(egui::TextEdit::singleline(&mut app.search).desired_width(180.0).hint_text("Filter nama file..."));
+                ui.checkbox(&mut app.show_hidden, "Hidden");
+                ui.checkbox(&mut app.show_details, "Details");
+            });
+        });
+
+    egui::SidePanel::left("places")
+        .resizable(true)
+        .default_width(200.0)
+        .show(ctx, |ui| {
+            ui.heading("Places");
+            ui.separator();
+            for (label, path) in quick_places() {
+                if ui.selectable_label(app.current == path, label).clicked() {
+                    app.navigate(path);
+                }
+            }
+            ui.separator();
+            ui.heading("History");
+            let history: Vec<(usize, String)> = app
+                .history
+                .iter()
+                .enumerate()
+                .rev()
+                .take(12)
+                .map(|(index, path)| {
+                    let label = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    (index, label)
+                })
+                .collect();
+            for (index, label) in history {
+                if ui
+                    .selectable_label(index == app.history_index, label)
+                    .clicked()
+                {
+                    app.select_history(index);
+                }
+            }
+        });
+
+    if app.show_details {
+        egui::SidePanel::right("details")
+            .resizable(true)
+            .default_width(300.0)
+            .show(ctx, |ui| {
+                render_details(app, ui);
+            });
+    }
+
+    egui::CentralPanel::default().show(ctx, |ui| {
+        render_sort_bar(app, ui);
+        ui.separator();
+        render_table(app, ui);
+    });
+
+    egui::TopBottomPanel::bottom("status")
+        .frame(egui::Frame::none().fill(Color32::from_rgb(28, 31, 38)).inner_margin(egui::Margin::symmetric(14.0_f32, 8.0_f32)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))))
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(if app.is_remote() { Color32::from_rgb(110, 210, 140) } else { Color32::from_rgb(120, 170, 255) }));
+                ui.label(RichText::new(&app.status).color(Color32::from_rgb(200, 206, 216)));
+                if let Some(error) = &app.error {
+                    ui.separator();
+                    ui.label(RichText::new(error).color(Color32::from_rgb(240, 110, 110)));
+                }
+            });
+        });
+
+    render_dialog(app, ctx);
+    render_network_dialog(app, ctx);
+}
+
+fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
+    let in_dialog = !matches!(app.dialog, Dialog::None);
+    if ctx.memory(|m| m.focused().is_some()) && !in_dialog {
+        return;
+    }
+    let mut actions = Vec::new();
+    ctx.input(|i| {
+        if i.key_pressed(egui::Key::Escape) {
+            actions.push(KeyAction::Escape);
+        }
+        if !in_dialog {
+            if i.key_pressed(egui::Key::ArrowDown) {
+                actions.push(KeyAction::Down);
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                actions.push(KeyAction::Up);
+            }
+            if i.key_pressed(egui::Key::Enter) {
+                actions.push(KeyAction::Enter);
+            }
+            if i.key_pressed(egui::Key::Backspace) {
+                actions.push(KeyAction::Back);
+            }
+            if i.key_pressed(egui::Key::Delete) {
+                actions.push(KeyAction::Delete);
+            }
+            if i.key_pressed(egui::Key::F2) {
+                actions.push(KeyAction::Rename);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::C) {
+                actions.push(KeyAction::Copy);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::X) {
+                actions.push(KeyAction::Cut);
+            }
+            if i.modifiers.command && i.key_pressed(egui::Key::V) {
+                actions.push(KeyAction::Paste);
+            }
+        }
+    });
+    for action in actions {
+        app.handle_key_action(action);
+    }
+}
+
+fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.label("Sort:");
+        for (label, key) in [
+            ("Name", SortKey::Name),
+            ("Size", SortKey::Size),
+            ("Modified", SortKey::Modified),
+        ] {
+            if ui.selectable_label(app.sort_key == key, label).clicked() {
+                app.sort_key = key;
+                app.sort_entries();
+            }
+        }
+        let order_label = match app.sort_order {
+            SortOrder::Asc => "↑ Asc",
+            SortOrder::Desc => "↓ Desc",
+        };
+        if ui.button(order_label).clicked() {
+            app.sort_order = match app.sort_order {
+                SortOrder::Asc => SortOrder::Desc,
+                SortOrder::Desc => SortOrder::Asc,
+            };
+            app.sort_entries();
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let visible = app.visible_entries().len();
+            ui.label(format!("{} / {} items", visible, app.entries.len()));
+        });
+    });
+}
+
+fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
+    ScrollArea::vertical()
+        .auto_shrink([false; 2])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Name").strong());
+                ui.add_space(200.0);
+                ui.label(RichText::new("Size").strong());
+            });
+            ui.separator();
+            let visible: Vec<FileEntry> = app.visible_entries().into_iter().cloned().collect();
+            for entry in visible {
+                let is_selected = app.selected.as_ref() == Some(&entry.path);
+                let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
+                let response = ui
+                    .horizontal(|ui| {
+                        icons::draw(ui, kind);
+                        let r = ui
+                            .selectable_label(is_selected, RichText::new(&entry.name).monospace());
+                        ui.label(format!("{:>10}", format_size(entry.size)));
+                        ui.label(RichText::new(icons::badge(kind)).weak());
+                        r
+                    })
+                    .inner;
+                if response.clicked() {
+                    app.selected = Some(entry.path.clone());
+                    app.refresh_details();
+                }
+                if response.double_clicked() {
+                    app.selected = Some(entry.path.clone());
+                    app.open_selected();
+                }
+            }
+        });
+}
+
+fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {
+    ui.heading("Details");
+    ui.separator();
+    let Some(path) = app.selected.clone() else {
+        ui.label("Select an item to inspect it.");
+        return;
+    };
+    if app.is_remote() {
+        ui.label("Path:");
+        ui.label(RichText::new(path.display().to_string()).monospace());
+        if let Some(entry) = app.entries.iter().find(|e| e.path == path) {
+            ui.label(format!(
+                "Type: {}",
+                if entry.is_dir { "Directory" } else { "File" }
+            ));
+            ui.label(format!("Size: {} bytes", entry.size));
+            if let Some(m) = entry.modified {
+                ui.label(format!("Modified: {}", format_time(m)));
+            }
+        }
+    } else {
+        let meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(e) => {
+                ui.label(format!("Error: {}", e));
+                return;
+            }
+        };
+        ui.label("Path:");
+        ui.label(RichText::new(path.display().to_string()).monospace());
+        ui.label(format!(
+            "Type: {}",
+            if meta.is_dir() {
+                "Directory"
+            } else if meta.file_type().is_symlink() {
+                "Symlink"
+            } else {
+                "File"
+            }
+        ));
+        ui.label(format!("Size: {} bytes", meta.len()));
+        if let Ok(modified) = meta.modified() {
+            ui.label(format!("Modified: {}", format_time(modified)));
+        }
+    }
+    ui.separator();
+    if ui.button("Compute SHA-256").clicked() {
+        app.hash_selected();
+    }
+    if let Some(hash) = &app.details_hash {
+        ui.label(RichText::new(hash).monospace());
+    }
+    ui.separator();
+    ui.label("Preview:");
+    if let Some(preview) = &app.details_preview {
+        let preview: String = preview.chars().take(8000).collect();
+        ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
+            ui.label(RichText::new(preview).monospace());
+        });
+    } else {
+        ui.label("(no preview)");
+    }
+}
+
+fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
+    let dialog = app.dialog.clone();
+    match dialog {
+        Dialog::None => {}
+        Dialog::ConfirmDelete { paths } => {
+            egui::Window::new("Confirm Delete")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(format!("Delete {} item(s)?", paths.len()));
+                    for path in paths.iter().take(5) {
+                        ui.label(RichText::new(path.display().to_string()).monospace());
+                    }
+                    let recursive = paths.iter().any(|p| p.is_dir());
+                    if recursive {
+                        ui.label("Directories will be deleted recursively.");
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Delete").clicked() {
+                            app.confirm_delete(recursive);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            app.dialog = Dialog::None;
+                        }
+                    });
+                });
+        }
+        Dialog::Input {
+            title,
+            label,
+            mut value,
+            ..
+        } => {
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(label);
+                    let response = ui.text_edit_singleline(&mut value);
+                    response.request_focus();
+                    let submit = (response.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                        || ui.button("OK").clicked();
+                    if submit {
+                        app.submit_input(value.clone());
+                    }
+                    if ui.button("Cancel").clicked() {
+                        app.dialog = Dialog::None;
+                    }
+                    if !submit {
+                        if let Dialog::Input {
+                            action,
+                            title,
+                            label,
+                            ..
+                        } = app.dialog.clone()
+                        {
+                            app.dialog = Dialog::Input {
+                                title,
+                                label,
+                                value,
+                                action,
+                            };
+                        }
+                    }
+                });
+        }
+    }
+}
+
+fn render_network_dialog(app: &mut FileManager, ctx: &egui::Context) {
+    let Some(mut dialog) = app.network_dialog.clone() else {
+        return;
+    };
+    let mut close = false;
+    let mut connect = false;
+    let mut save = false;
+    let mut delete_saved: Option<usize> = None;
+    let mut load_saved: Option<usize> = None;
+    egui::Window::new("Connect Network")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(420.0)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label("Saved connections:");
+            if dialog.saved.is_empty() {
+                ui.label("(none)");
+            } else {
+                for (i, c) in dialog.saved.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let label = format!("{} [{} {}@{}]", c.name, c.protocol.label(), c.username, c.host);
+                        if ui.selectable_label(dialog.selected_saved == Some(i), label).clicked() {
+                            load_saved = Some(i);
+                        }
+                        if ui.small_button("Delete").clicked() { delete_saved = Some(i); }
+                    });
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| { ui.label("Name:"); ui.text_edit_singleline(&mut dialog.name); });
+            ui.horizontal(|ui| {
+                ui.label("Protocol:");
+                ui.selectable_value(&mut dialog.protocol, Protocol::Sftp, "SFTP");
+                ui.selectable_value(&mut dialog.protocol, Protocol::Ftp, "FTP");
+                ui.selectable_value(&mut dialog.protocol, Protocol::Smb, "SMB");
+            });
+            ui.horizontal(|ui| { ui.label("Host:"); ui.text_edit_singleline(&mut dialog.host); });
+            ui.horizontal(|ui| { ui.label("Port:"); ui.text_edit_singleline(&mut dialog.port); });
+            ui.horizontal(|ui| { ui.label("Username:"); ui.text_edit_singleline(&mut dialog.username); });
+            ui.horizontal(|ui| { ui.label("Password:"); ui.add(egui::TextEdit::singleline(&mut dialog.password).password(true)); });
+            if dialog.protocol == Protocol::Smb {
+                ui.horizontal(|ui| { ui.label("Share:"); ui.text_edit_singleline(&mut dialog.share); });
+            }
+            ui.horizontal(|ui| { ui.label("Start path:"); ui.text_edit_singleline(&mut dialog.start_path); });
+            ui.horizontal(|ui| {
+                if ui.button("Connect").clicked() { connect = true; }
+                if ui.button("Save").clicked() { save = true; }
+                if ui.button("Cancel").clicked() { close = true; }
+            });
+            ui.separator();
+            ui.label("SFTP=SSH password, FTP=plain FTP, SMB=SMB2/3 share. Saved to ~/.config/rusty-files/connections.tsv");
+        });
+    if close {
+        app.network_dialog = None;
+        return;
+    }
+    if let Some(i) = delete_saved {
+        app.delete_saved_network(i);
+        return;
+    }
+    if let Some(i) = load_saved {
+        if let Some(c) = dialog.saved.get(i).cloned() {
+            dialog.selected_saved = Some(i);
+            dialog.name = c.name;
+            dialog.protocol = c.protocol;
+            dialog.host = c.host;
+            dialog.port = c.port;
+            dialog.username = c.username;
+            dialog.password = c.password;
+            dialog.share = c.share;
+            dialog.start_path = c.start_path;
+        }
+        app.network_dialog = Some(dialog);
+        return;
+    }
+    if save {
+        app.save_network_dialog(&dialog);
+        return;
+    }
+    if connect {
+        app.connect_network(dialog.clone());
+        return;
+    }
+    app.network_dialog = Some(dialog);
+}
+
+fn quick_places() -> Vec<(String, PathBuf)> {
+    let mut places = Vec::new();
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        places.push(("Home".to_string(), PathBuf::from(home)));
+    }
+    for candidate in ["/mnt/teldrive", "/mnt/data", "/tmp", "/"] {
+        let path = PathBuf::from(candidate);
+        if path.exists() {
+            places.push((candidate.to_string(), path));
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir("/mnt") {
+        let mut extra = Vec::new();
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() && !places.iter().any(|(_, ex)| ex == &p) {
+                extra.push((p.display().to_string(), p));
+            }
+        }
+        extra.sort_by(|a, b| a.0.cmp(&b.0));
+        places.extend(extra);
+    }
+    places
+}
+
+fn format_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "K", "M", "G", "T"];
+    let mut size = bytes as f64;
+    let mut unit = 0;
+    while size >= 1024.0 && unit + 1 < UNITS.len() {
+        size /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{} {}", bytes, UNITS[unit])
+    } else {
+        format!("{:.1} {}", size, UNITS[unit])
+    }
+}
+
+fn format_time(time: SystemTime) -> String {
+    let Ok(duration) = time.duration_since(UNIX_EPOCH) else {
+        return "before epoch".to_string();
+    };
+    let secs = duration.as_secs() as i64;
+    let days = secs.div_euclid(86_400);
+    let secs_of_day = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        year,
+        month,
+        day,
+        secs_of_day / 3600,
+        (secs_of_day % 3600) / 60,
+        secs_of_day % 60
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
