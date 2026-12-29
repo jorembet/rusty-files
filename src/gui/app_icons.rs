@@ -30,6 +30,19 @@ impl IconCache {
         let key = icon_name_for_entry(path, name, is_dir, is_symlink);
         self.get(ctx, &key)
     }
+
+    pub fn get_thumbnail(&mut self, ctx: &egui::Context, path: &Path, name: &str) -> Option<egui::TextureHandle> {
+        let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let is_image = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"ico");
+        if !is_image { return None; }
+        let key = format!("thumb:{}", path.display());
+        if let Some(v) = self.textures.get(&key) { return v.clone(); }
+        let tex = load_thumbnail(path).map(|(rgba, w, h)| {
+            ctx.load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), egui::TextureOptions::LINEAR)
+        });
+        self.textures.insert(key, tex.clone());
+        tex
+    }
 }
 
 pub fn icon_name_for_entry(path: &Path, name: &str, is_dir: bool, is_symlink: bool) -> String {
@@ -163,6 +176,15 @@ fn find_icon_file(base: &Path, file_name: &str, depth: usize) -> Option<PathBuf>
 
 fn load_raster(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     let img = image::open(path).ok()?.into_rgba8();
+    let (w, h) = img.dimensions();
+    Some((img.into_raw(), w, h))
+}
+
+fn load_thumbnail(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 15 * 1024 * 1024 { return None; }
+    let img = image::open(path).ok()?;
+    let img = img.thumbnail(96, 96).to_rgba8();
     let (w, h) = img.dimensions();
     Some((img.into_raw(), w, h))
 }

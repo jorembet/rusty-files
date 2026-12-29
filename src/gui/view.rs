@@ -313,22 +313,30 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(0), row_h));
             let icon_pos = name_rect.left_top() + egui::vec2(pad, (row_h - 18.0*app.icon_scale)/2.0);
             let small = egui::Rect::from_min_size(icon_pos, egui::vec2(20.0*app.icon_scale, 18.0*app.icon_scale));
-            let tex = app.icon_cache.get_for_entry(ui.ctx(), &entry.path, &entry.name, entry.is_dir, entry.is_symlink);
-            if let Some(tex) = tex {
-                ui.painter().image(tex.id(), small, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
+            let thumb = app.icon_cache.get_thumbnail(ui.ctx(), &entry.path, &entry.name);
+            if let Some(tex) = thumb {
+                let size = tex.size_vec2();
+                let scale = (small.width() / size.x).min(small.height() / size.y).min(1.0);
+                let draw = egui::Rect::from_center_size(small.center(), size * scale);
+                ui.painter().image(tex.id(), draw, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
             } else {
-                let pnt = ui.painter_at(small.expand(1.0));
-                let c = icons::color(kind);
-                let stroke = egui::Stroke::new(1.0, c);
-                if kind == icons::FileIconKind::Folder {
-                    let tab = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0,3.0), small.left_top()+egui::vec2(small.width()*0.45, small.height()*0.42));
-                    let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0, small.height()*0.34), small.right_bottom()-egui::vec2(1.0,1.0));
-                    pnt.rect_filled(tab, 1.0, c.gamma_multiply(0.85)); pnt.rect_filled(body, 2.0, c.gamma_multiply(0.55));
-                    pnt.rect_stroke(tab, 1.0, stroke); pnt.rect_stroke(body, 2.0, stroke);
+                let tex = app.icon_cache.get_for_entry(ui.ctx(), &entry.path, &entry.name, entry.is_dir, entry.is_symlink);
+                if let Some(tex) = tex {
+                    ui.painter().image(tex.id(), small, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
                 } else {
-                    let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(3.0,1.0), small.right_bottom()-egui::vec2(3.0,1.0));
-                    pnt.rect_filled(body, 2.0, c.gamma_multiply(0.18)); pnt.rect_stroke(body, 2.0, stroke);
-                    pnt.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(7.0*app.icon_scale), c);
+                    let pnt = ui.painter_at(small.expand(1.0));
+                    let c = icons::color(kind);
+                    let stroke = egui::Stroke::new(1.0, c);
+                    if kind == icons::FileIconKind::Folder {
+                        let tab = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0,3.0), small.left_top()+egui::vec2(small.width()*0.45, small.height()*0.42));
+                        let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0, small.height()*0.34), small.right_bottom()-egui::vec2(1.0,1.0));
+                        pnt.rect_filled(tab, 1.0, c.gamma_multiply(0.85)); pnt.rect_filled(body, 2.0, c.gamma_multiply(0.55));
+                        pnt.rect_stroke(tab, 1.0, stroke); pnt.rect_stroke(body, 2.0, stroke);
+                    } else {
+                        let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(3.0,1.0), small.right_bottom()-egui::vec2(3.0,1.0));
+                        pnt.rect_filled(body, 2.0, c.gamma_multiply(0.18)); pnt.rect_stroke(body, 2.0, stroke);
+                        pnt.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(7.0*app.icon_scale), c);
+                    }
                 }
             }
             let name_color = if is_marked { Color32::WHITE } else { Color32::from_rgb(230, 233, 238) };
@@ -392,11 +400,20 @@ fn render_grid(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
                     ui.painter().rect_filled(rect, 8.0, bg);
                 }
                 let icon_rect = egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 28.0 * app.icon_scale), egui::vec2(icon_sz, icon_sz));
-                let tex = app.icon_cache.get_for_entry(ui.ctx(), &entry.path, &entry.name, entry.is_dir, entry.is_symlink);
-                if let Some(tex) = tex {
-                    ui.painter().image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
+                let thumb = app.icon_cache.get_thumbnail(ui.ctx(), &entry.path, &entry.name);
+                if let Some(tex) = thumb {
+                    let size = tex.size_vec2();
+                    let scale = (icon_rect.width() / size.x).min(icon_rect.height() / size.y).min(1.0);
+                    let draw = egui::Rect::from_center_size(icon_rect.center(), size * scale);
+                    ui.painter().image(tex.id(), draw, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
+                    ui.painter().rect_stroke(draw, 2.0, egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(255,255,255,35)));
                 } else {
-                    draw_grid_icon(ui, icon_rect, kind);
+                    let tex = app.icon_cache.get_for_entry(ui.ctx(), &entry.path, &entry.name, entry.is_dir, entry.is_symlink);
+                    if let Some(tex) = tex {
+                        ui.painter().image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
+                    } else {
+                        draw_grid_icon(ui, icon_rect, kind);
+                    }
                 }
                 let name = truncate_name(&entry.name, 18);
                 ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 18.0 * app.icon_scale), egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(12.0 * app.icon_scale), Color32::from_rgb(225, 228, 235));
