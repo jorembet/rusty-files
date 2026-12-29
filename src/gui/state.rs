@@ -7,7 +7,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, mpsc::{self, Receiver}};
 use std::time::{Duration, Instant, SystemTime};
 
 const PREVIEW_LIMIT: usize = 64 * 1024;
@@ -166,15 +167,17 @@ impl Default for NetworkDialogState {
 
 
 
-fn compute_dir_size(path: &Path, max_depth: usize, max_entries: usize) -> u64 {
+fn compute_dir_size(path: &Path, active: &Arc<AtomicU64>, scan_id: u64, max_depth: usize, max_entries: usize) -> u64 {
     let mut total = 0u64;
     let mut stack: Vec<(PathBuf, usize)> = vec![(path.to_path_buf(), 0)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
+        if active.load(Ordering::Relaxed) != scan_id { return total; }
         let Ok(rd) = fs::read_dir(&dir) else { continue; };
         for item in rd.flatten() {
             seen += 1;
             if seen > max_entries { return total; }
+            if seen % 256 == 0 && active.load(Ordering::Relaxed) != scan_id { return total; }
             let p = item.path();
             let Ok(md) = fs::symlink_metadata(&p) else { continue; };
             let ft = md.file_type();
@@ -395,6 +398,10 @@ pub struct FileManager {
     pub folder_size_cache: HashMap<PathBuf, (u64, Instant)>,
     pub meta_rx: Option<Receiver<MetaUpdate>>,
     pub meta_scan_id: u64,
+    pub active_scan: Arc<AtomicU64>,
+    pub editing_path: bool,
+    pub search_pending: String,
+    pub search_last_edit: Option<Instant>,
 }
 
 #[derive(Debug, Clone)]
@@ -573,6 +580,10 @@ impl FileManager {
             folder_size_cache: HashMap::new(),
             meta_rx: None,
             meta_scan_id: 0,
+            active_scan: Arc::new(AtomicU64::new(0)),
+            editing_path: false,
+            search_pending: String::new(),
+            search_last_edit: None,
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -640,7 +651,15 @@ impl FileManager {
     }
 
     pub fn refresh(&mut self) {
+        // invalidate folder size cache for current dir so changes are reflected
+        let prefix = self.current.clone();
+        self.folder_size_cache.retain(|p,_| !p.starts_with(&prefix));
         if let Err(e) = self.load() { self.set_error(e); }
+    }
+
+    pub fn invalidate_dir_cache(&mut self) {
+        let prefix = self.current.clone();
+        self.folder_size_cache.retain(|p,_| !p.starts_with(&prefix));
     }
 
     pub fn load(&mut self) -> Result<()> {
@@ -659,6 +678,7 @@ impl FileManager {
             entries.push(Self::enrich_local_entry_fast(&path, name, ft.is_dir(), ft.is_symlink()));
         }
         self.entries = entries;
+        self.folder_size_cache.retain(|p,_| p.exists());
         self.sort_entries();
         self.refresh_details();
         self.status = format!("{} items in {}", self.entries.len(), self.current.display());
@@ -667,30 +687,51 @@ impl FileManager {
     }
 
     fn start_metadata_scan(&mut self) {
-        if self.is_remote() { return; }
+        if self.is_remote() { self.meta_rx = None; return; }
         self.meta_scan_id = self.meta_scan_id.wrapping_add(1);
         let scan_id = self.meta_scan_id;
+        self.active_scan.store(scan_id, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel::<MetaUpdate>();
         self.meta_rx = Some(rx);
         let paths: Vec<(PathBuf, bool)> = self.entries.iter().map(|e| (e.path.clone(), e.is_dir)).collect();
         let cache = self.folder_size_cache.clone();
+        let active = self.active_scan.clone();
         std::thread::spawn(move || {
-            for (path, is_dir) in paths {
-                let meta = fs::metadata(&path).ok();
-                let (size, accessed, created, mode) = if let Some(m) = &meta {
-                    #[cfg(unix)]
-                    let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode()) };
-                    #[cfg(not(unix))]
-                    let mode = None::<u32>;
-                    (m.len(), m.accessed().ok(), m.created().ok(), mode)
-                } else { (0, None, None, None) };
-                let folder_size = if is_dir {
-                    if let Some((cached, at)) = cache.get(&path) {
-                        if at.elapsed() < Duration::from_secs(30) { Some(*cached) } else { Some(compute_dir_size(&path, 2, 20_000)) }
-                    } else { Some(compute_dir_size(&path, 2, 20_000)) }
-                } else { None };
-                let _ = tx.send(MetaUpdate { scan_id, path, size, accessed, created, mode, folder_size });
+            // bounded worker pool
+            let workers = 4usize;
+            let mut idx = 0usize;
+            let mut handles = Vec::new();
+            for _ in 0..workers {
+                let tx = tx.clone();
+                let active = active.clone();
+                let cache = cache.clone();
+                let mut chunk = Vec::new();
+                let mut i = idx;
+                while i < paths.len() { chunk.push(paths[i].clone()); i += workers; }
+                idx += 1;
+                handles.push(std::thread::spawn(move || {
+                    for (path, is_dir) in chunk {
+                        if active.load(Ordering::SeqCst) != scan_id { return; }
+                        let meta = fs::metadata(&path).ok();
+                        let (size, accessed, created, mode) = if let Some(m) = &meta {
+                            #[cfg(unix)]
+                            let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode()) };
+                            #[cfg(not(unix))]
+                            let mode = None::<u32>;
+                            (m.len(), m.accessed().ok(), m.created().ok(), mode)
+                        } else { (0, None, None, None) };
+                        let folder_size = if is_dir {
+                            if let Some((cached, at)) = cache.get(&path) {
+                                if at.elapsed() < Duration::from_secs(30) { Some(*cached) } else { Some(compute_dir_size(&path, &active, scan_id, 2, 20_000)) }
+                            } else { Some(compute_dir_size(&path, &active, scan_id, 2, 20_000)) }
+                        } else { None };
+                        if active.load(Ordering::SeqCst) != scan_id { return; }
+                        let _ = tx.send(MetaUpdate { scan_id, path, size, accessed, created, mode, folder_size });
+                    }
+                }));
             }
+            drop(tx);
+            for h in handles { let _ = h.join(); }
         });
     }
 
@@ -701,7 +742,7 @@ impl FileManager {
         for _ in 0..400 {
             match rx.try_recv() {
                 Ok(upd) => {
-                    if upd.scan_id != self.meta_scan_id { continue; }
+                    if upd.scan_id != self.meta_scan_id { continue; } // generation guard
                     if let Some(entry) = self.entries.iter_mut().find(|e| e.path == upd.path) {
                         if !entry.is_dir { entry.size = upd.size; }
                         entry.accessed = upd.accessed;
@@ -812,7 +853,9 @@ impl FileManager {
     pub fn navigate(&mut self, path: impl Into<PathBuf>) {
         let target = path.into();
         if self.is_remote() {
-            let remote = target.to_string_lossy().replace('\\', "/");
+            let mut remote = target.to_string_lossy().replace('\\', "/");
+            if remote.is_empty() { remote = "/".to_string(); }
+            if !remote.starts_with('/') { remote = format!("/{}", remote); }
             if let Some(net) = &mut self.network {
                 net.navigate(remote);
             }
@@ -1310,6 +1353,7 @@ impl FileManager {
         self.dialog = Dialog::None;
         match failed {
             None => {
+                self.folder_size_cache.retain(|p,_| p != &self.current && !p.starts_with(&self.current));
                 self.status = format!("Deleted {} item(s)", paths.len());
                 self.selected = None; self.selected_many.clear();
                 if let Err(e) = self.load() {

@@ -11,6 +11,15 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     if !had_cache && app.cached_apps.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
     if app.poll_metadata_updates() { ctx.request_repaint(); }
     if app.meta_rx.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
+    // debounced search apply
+    if let Some(t) = app.search_last_edit {
+        if t.elapsed() >= std::time::Duration::from_millis(180) {
+            app.search = app.search_pending.clone();
+            app.search_last_edit = None;
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        }
+    }
     apply_font_scale(ctx, app.ui_font_scale);
     collect_shortcuts(app, ctx);
 
@@ -24,10 +33,28 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 if nav(ui, "▲").on_hover_text("Up").clicked() { app.go_up(); }
                 if nav(ui, "⟳").on_hover_text("Refresh").clicked() { app.clear_error(); if let Err(e) = app.load() { app.set_error(e); } }
                 ui.separator();
-                let path_w = (ui.available_width() * 0.35).clamp(220.0, 520.0);
-                let path_response = ui.add(egui::TextEdit::singleline(&mut app.path_input).desired_width(path_w).hint_text("Path..."));
-                if path_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { app.navigate_from_input(); }
-                if ui.small_button("Go").clicked() { app.navigate_from_input(); }
+                let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
+                ui.allocate_ui_with_layout(egui::vec2(path_w, 28.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if app.editing_path {
+                        let resp = ui.add(egui::TextEdit::singleline(&mut app.path_input).desired_width(path_w - 60.0).hint_text("Path..."));
+                        if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { app.navigate_from_input(); app.editing_path = false; }
+                        if ui.small_button("Go").clicked() { app.navigate_from_input(); app.editing_path = false; }
+                        if ui.small_button("✕").clicked() { app.editing_path = false; app.path_input = app.location_label(); }
+                    } else {
+                        let crumbs = breadcrumb_segments(app);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            for (i, (label, path)) in crumbs.iter().enumerate() {
+                                let is_last = i + 1 == crumbs.len();
+                                let text = RichText::new(label.clone()).color(if is_last { Color32::from_rgb(235,238,245) } else { Color32::from_rgb(140, 190, 255) });
+                                let btn = egui::Button::new(text).frame(false);
+                                if ui.add(btn).clicked() { app.navigate(path.clone()); }
+                                if !is_last { ui.label(RichText::new("›").color(Color32::from_rgb(140,145,155))); }
+                            }
+                        });
+                        if ui.small_button("✎").on_hover_text("Edit path").clicked() { app.editing_path = true; app.path_input = app.location_label(); }
+                    }
+                });
                 ui.separator();
                 ui.menu_button("☰ Menu", |ui| {
                     for (label, action) in [("New Folder", "mkdir"), ("New File", "touch"), ("Rename", "rename"), ("Copy", "copy"), ("Cut", "cut"), ("Paste", "paste"), ("Delete", "delete"), ("Open", "open"), ("SHA-256", "hash")] {
@@ -52,7 +79,8 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                     if app.is_remote() && ui.button("Disconnect").clicked() { app.disconnect_network(); ui.close_menu(); }
                     if app.is_remote() && ui.button("Download").clicked() { app.download_selected(); ui.close_menu(); }
                 });
-                ui.add(egui::TextEdit::singleline(&mut app.search).desired_width(160.0).hint_text("Search..."));
+                let search_resp = ui.add(egui::TextEdit::singleline(&mut app.search_pending).desired_width(160.0).hint_text("Search..."));
+                if search_resp.changed() { app.search_last_edit = Some(std::time::Instant::now()); }
                 ui.checkbox(&mut app.show_hidden, "Hidden");
                 ui.checkbox(&mut app.show_details, "Details");
                 ui.separator();
@@ -351,18 +379,30 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             }
         }
 
-        for (row_idx, entry) in visible.iter().enumerate() {
+        // virtual scrolling: render only visible rows
+        let total = visible.len();
+        let full_h = total as f32 * row_h;
+        let (area_rect, _) = ui.allocate_exact_size(egui::vec2(total_w, full_h.max(row_h)), egui::Sense::hover());
+        let clip = ui.clip_rect();
+        let first = (((clip.top() - area_rect.top()) / row_h).floor() as isize).max(0) as usize;
+        let last = (((clip.bottom() - area_rect.top()) / row_h).ceil() as isize).max(0) as usize;
+        let end = (last + 1).min(total);
+        let start = first.min(end);
+
+        for row_idx in start..end {
+            let entry = &visible[row_idx];
+            let row_rect = egui::Rect::from_min_size(egui::pos2(area_rect.left(), area_rect.top() + row_idx as f32 * row_h), egui::vec2(total_w, row_h));
+            let response = ui.interact(row_rect, ui.id().with(("row", &entry.path, row_idx)), egui::Sense::click());
             let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
             let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
-            let (rect, response) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
             let bg = if is_marked { Color32::from_rgb(52, 82, 122) }
                      else if response.hovered() { Color32::from_rgb(48, 54, 66) }
                      else if row_idx % 2 == 1 { stripe } else { Color32::TRANSPARENT };
-            if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 0.0, bg); }
+            if bg != Color32::TRANSPARENT { ui.painter().rect_filled(row_rect, 0.0, bg); }
 
-            let mut x = rect.left();
+            let mut x = row_rect.left();
             let colw = |i: usize| widths[i];
-            let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(0), row_h));
+            let name_rect = egui::Rect::from_min_size(egui::pos2(x, row_rect.top()), egui::vec2(colw(0), row_h));
             let icon_pos = name_rect.left_top() + egui::vec2(pad, (row_h - 18.0*app.icon_scale)/2.0);
             let small = egui::Rect::from_min_size(icon_pos, egui::vec2(20.0*app.icon_scale, 18.0*app.icon_scale));
             let thumb = app.icon_cache.get_thumbnail(ui.ctx(), &entry.path, &entry.name);
@@ -406,25 +446,25 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             ];
             for (i, (val, color, mono)) in cells.into_iter().enumerate() {
                 let w = colw(i+1);
-                let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, row_h));
+                let cell = egui::Rect::from_min_size(egui::pos2(x, row_rect.top()), egui::vec2(w, row_h));
                 let font = if mono { egui::FontId::monospace(text*0.95) } else { egui::FontId::proportional(text) };
                 let max_chars = ((w - pad*2.0)/(text*0.56)) as usize;
                 ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, clip_text(&val, max_chars), font, color);
                 x += w;
             }
-            let star_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(8), row_h));
+            let star_rect = egui::Rect::from_min_size(egui::pos2(x, row_rect.top()), egui::vec2(colw(8), row_h));
             let star = if entry.starred { "★" } else { "☆" };
             let star_color = if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::from_rgb(120, 125, 135) };
             ui.painter().text(star_rect.center(), egui::Align2::CENTER_CENTER, star, egui::FontId::proportional(text*1.1), star_color);
 
-            let mut lx = rect.left();
+            let mut lx = row_rect.left();
             for i in 0..names.len() {
                 lx += widths[i];
                 if i + 1 < names.len() {
-                    ui.painter().line_segment([egui::pos2(lx, rect.top()), egui::pos2(lx, rect.bottom())], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,80)));
+                    ui.painter().line_segment([egui::pos2(lx, row_rect.top()), egui::pos2(lx, row_rect.bottom())], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,80)));
                 }
             }
-            ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,70)));
+            ui.painter().line_segment([row_rect.left_bottom(), row_rect.right_bottom()], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,70)));
 
             let star_resp = ui.interact(star_rect, ui.id().with(("star", &entry.path)), egui::Sense::click());
             if star_resp.clicked() {
@@ -565,6 +605,32 @@ fn apply_font_scale(ctx: &egui::Context, scale: f32) {
     ].into();
     ctx.set_style(style);
     ctx.data_mut(|d| d.insert_temp(id, scale));
+}
+
+fn breadcrumb_segments(app: &FileManager) -> Vec<(String, PathBuf)> {
+    if let Some(net) = &app.network {
+        let mut out = vec![("Network".to_string(), PathBuf::from("/"))];
+        let mut cur = String::new();
+        for part in net.path.split('/').filter(|p| !p.is_empty()) {
+            cur.push('/');
+            cur.push_str(part);
+            out.push((part.to_string(), PathBuf::from(cur.clone())));
+        }
+        if out.len() == 1 { out.push((net.path.clone(), PathBuf::from(&net.path))); }
+        return out;
+    }
+    let path = app.current.clone();
+    let mut parts: Vec<PathBuf> = Vec::new();
+    let mut cur = path.clone();
+    loop {
+        parts.push(cur.clone());
+        if let Some(parent) = cur.parent() { if parent == cur { break; } cur = parent.to_path_buf(); } else { break; }
+    }
+    parts.reverse();
+    parts.into_iter().map(|p| {
+        let label = if p.parent().is_none() { "/".to_string() } else { p.file_name().and_then(|n| n.to_str()).unwrap_or("/").to_string() };
+        (label, p)
+    }).collect()
 }
 
 fn clip_text(s: &str, max_chars: usize) -> String {
