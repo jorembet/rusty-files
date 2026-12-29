@@ -1,3 +1,4 @@
+pub mod app_icons;
 pub mod apps;
 pub mod icons;
 pub mod network;

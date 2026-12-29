@@ -1,3 +1,4 @@
+use crate::gui::app_icons::IconCache;
 use crate::gui::apps::{self, AppEntry};
 use crate::gui::network::NetworkSession;
 use crate::net::{ConnectionConfig, Protocol};
@@ -250,6 +251,7 @@ pub struct FileManager {
     pub network: Option<NetworkSession>,
     pub network_dialog: Option<NetworkDialogState>,
     pub context_menu: Option<PathBuf>,
+    pub icon_cache: IconCache,
 }
 
 impl FileManager {
@@ -277,6 +279,7 @@ impl FileManager {
             network: None,
             network_dialog: None,
             context_menu: None,
+            icon_cache: IconCache::default(),
         };
         if let Err(e) = app.load() {
             app.set_error(e);

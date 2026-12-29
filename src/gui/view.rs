@@ -429,7 +429,7 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
         Dialog::OpenWith { path, mime, apps, recommended, mut filter, mut selected } => {
             let mut close = false;
             let mut open_idx: Option<usize> = None;
-            egui::Window::new("Open With").collapsible(false).resizable(true).default_size([560.0, 520.0]).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            egui::Window::new("Open With").collapsible(false).resizable(true).default_size([620.0, 560.0]).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
                 ui.label(RichText::new(path.display().to_string()).monospace());
                 ui.label(format!("Type: {}", mime.clone().unwrap_or_else(|| "unknown".to_string())));
                 ui.separator();
@@ -438,13 +438,16 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 let filter_l = filter.to_lowercase();
                 let show = |i: usize| { let a = &apps[i]; filter_l.is_empty() || a.name.to_lowercase().contains(&filter_l) || a.exec.to_lowercase().contains(&filter_l) };
                 ui.label(RichText::new("Recommended Applications").strong());
-                egui::ScrollArea::vertical().max_height(150.0).id_source("rec_apps").show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(170.0).id_source("rec_apps").show(ui, |ui| {
                     let mut any = false;
                     for &i in &recommended {
                         if !show(i) { continue; }
                         any = true;
                         let a = &apps[i];
-                        let row = ui.selectable_label(selected == Some(i), &a.name);
+                        let row = ui.horizontal(|ui| {
+                            if let Some(tex) = app.icon_cache.get(ctx, &a.icon) { ui.image((tex.id(), egui::vec2(22.0, 22.0))); } else { ui.label("  "); }
+                            ui.selectable_label(selected == Some(i), &a.name)
+                        }).inner;
                         if row.clicked() { selected = Some(i); }
                         if row.double_clicked() { open_idx = Some(i); }
                     }
@@ -452,11 +455,14 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 });
                 ui.separator();
                 ui.label(RichText::new("All Applications").strong());
-                egui::ScrollArea::vertical().max_height(240.0).id_source("all_apps").show(ui, |ui| {
+                egui::ScrollArea::vertical().max_height(260.0).id_source("all_apps").show(ui, |ui| {
                     for i in 0..apps.len() {
                         if !show(i) { continue; }
                         let a = &apps[i];
-                        let row = ui.selectable_label(selected == Some(i), format!("{}  —  {}", a.name, a.exec));
+                        let row = ui.horizontal(|ui| {
+                            if let Some(tex) = app.icon_cache.get(ctx, &a.icon) { ui.image((tex.id(), egui::vec2(22.0, 22.0))); } else { ui.label("  "); }
+                            ui.selectable_label(selected == Some(i), format!("{}  —  {}", a.name, a.exec))
+                        }).inner;
                         if row.clicked() { selected = Some(i); }
                         if row.double_clicked() { open_idx = Some(i); }
                     }
