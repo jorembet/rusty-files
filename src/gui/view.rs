@@ -259,6 +259,7 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
                     if ui.button("Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
                     if ui.button("Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
                     ui.separator();
+                    if ui.button("Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
                     if ui.button("Compress").clicked() { app.compress_selected(); ui.close_menu(); }
                     if ui.button("Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
                     ui.separator();
