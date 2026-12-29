@@ -75,23 +75,23 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                         }
                     }
                     ui.separator();
-                    ui.menu_button("📄  New Document", |ui| {
+                    ui.menu_button("📄 New Document", |ui| {
                         for (label, key) in [
-                            ("📄  Empty File", "empty"),
-                            ("📊  LibreOffice Calc.ods (spreadsheet)", "calc"),
-                            ("🎨  LibreOffice Draw.odg (drawing/diagram)", "draw"),
-                            ("📽  LibreOffice Impress.odp (presentation)", "impress"),
-                            ("📝  LibreOffice Writer.odt (word processing)", "writer"),
-                            ("📗  MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
-                            ("📙  MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
-                            ("📘  MS Word.docx (Microsoft Word document)", "docx"),
-                            ("📃  Text File.txt (plain text file)", "txt"),
+                            ("📄 Empty File", "empty"),
+                            ("📊 LibreOffice Calc.ods (spreadsheet)", "calc"),
+                            ("🎨 LibreOffice Draw.odg (drawing/diagram)", "draw"),
+                            ("📽 LibreOffice Impress.odp (presentation)", "impress"),
+                            ("📝 LibreOffice Writer.odt (word processing)", "writer"),
+                            ("📗 MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
+                            ("📙 MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
+                            ("📘 MS Word.docx (Microsoft Word document)", "docx"),
+                            ("📃 Text File.txt (plain text file)", "txt"),
                         ] { if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); } }
                     });
                     ui.separator();
-                    if ui.button("Connect Network").clicked() { app.open_network_dialog(); ui.close_menu(); }
-                    if app.is_remote() && ui.button("Disconnect").clicked() { app.disconnect_network(); ui.close_menu(); }
-                    if app.is_remote() && ui.button("Download").clicked() { app.download_selected(); ui.close_menu(); }
+                    if ui.button("🌐 Connect Network").clicked() { app.open_network_dialog(); ui.close_menu(); }
+                    if app.is_remote() && ui.button("🔌 Disconnect").clicked() { app.disconnect_network(); ui.close_menu(); }
+                    if app.is_remote() && ui.button("⬇️ Download").clicked() { app.download_selected(); ui.close_menu(); }
                 });
                 let search_resp = ui.add(egui::TextEdit::singleline(&mut app.search_pending).desired_width(160.0).hint_text("Search..."));
                 if search_resp.changed() { app.search_last_edit = Some(std::time::Instant::now()); }
@@ -545,58 +545,58 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
     }
     response.context_menu(|ui| {
         if !app.selected_many.contains(&entry.path) { app.select_single(entry.path.clone()); }
-        if ui.button("📂  Open").clicked() { app.open_selected(); ui.close_menu(); }
-        if ui.button("📦  Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
+        if ui.button("📂 Open").clicked() { app.open_selected(); ui.close_menu(); }
+        if ui.button("📦 Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
         ui.separator();
-        if ui.button("✏️  Rename").clicked() { app.start_rename(); ui.close_menu(); }
-        if ui.button("🧾  Multi Rename").clicked() { app.start_multi_rename(); ui.close_menu(); }
-        if ui.button("✂️  Cut").clicked() { app.cut_selected(); ui.close_menu(); }
-        if ui.button("📋  Copy").clicked() { app.copy_selected(); ui.close_menu(); }
-        ui.menu_button("📑  Copy Path", |ui| {
-            if ui.button("📍  Copy Full Path").clicked() { ui.ctx().copy_text(entry.path.to_string_lossy().to_string()); app.status = "Path copied".to_string(); ui.close_menu(); }
-            if ui.button("📁  Copy Parent Path").clicked() { let p = entry.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(); ui.ctx().copy_text(p); app.status = "Parent path copied".to_string(); ui.close_menu(); }
-            if ui.button("🔤  Copy File Name").clicked() { ui.ctx().copy_text(entry.name.clone()); app.status = "Name copied".to_string(); ui.close_menu(); }
+        if ui.button("✏️ Rename").clicked() { app.start_rename(); ui.close_menu(); }
+        if ui.button("🧾 Multi Rename").clicked() { app.start_multi_rename(); ui.close_menu(); }
+        if ui.button("✂️ Cut").clicked() { app.cut_selected(); ui.close_menu(); }
+        if ui.button("📋 Copy").clicked() { app.copy_selected(); ui.close_menu(); }
+        ui.menu_button("📑 Copy Path", |ui| {
+            if ui.button("📍 Copy Full Path").clicked() { ui.ctx().copy_text(entry.path.to_string_lossy().to_string()); app.status = "Path copied".to_string(); ui.close_menu(); }
+            if ui.button("📁 Copy Parent Path").clicked() { let p = entry.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(); ui.ctx().copy_text(p); app.status = "Parent path copied".to_string(); ui.close_menu(); }
+            if ui.button("🔤 Copy File Name").clicked() { ui.ctx().copy_text(entry.name.clone()); app.status = "Name copied".to_string(); ui.close_menu(); }
         });
-        if ui.button("📥  Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
-        if ui.button("📤  Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
+        if ui.button("📥 Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
+        if ui.button("📤 Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
         ui.separator();
-        if ui.button("🗑  Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
-        if ui.button("🗜  Compress").clicked() { app.compress_selected(); ui.close_menu(); }
-        if ui.button("🔐  Setup Enkripsi (rclone crypt)...").clicked() { app.open_rclone_crypt_dialog(); ui.close_menu(); }
-        if ui.button("🛡  Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
+        if ui.button("🗑 Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
+        if ui.button("🗜 Compress").clicked() { app.compress_selected(); ui.close_menu(); }
+        if ui.button("🔐 Setup Enkripsi / Dekripsi (rclone crypt)...").clicked() { app.open_rclone_crypt_dialog(); ui.close_menu(); }
+        if ui.button("🛡 Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
         ui.separator();
-        if ui.button("💻  Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
-        if ui.button("⌨️  Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
-        ui.menu_button("📨  Send to", |ui| {
-            if ui.button("🔵  Bluetooth device").clicked() { app.send_to_bluetooth(); ui.close_menu(); }
+        if ui.button("💻 Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+        if ui.button("⌨️ Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
+        ui.menu_button("📨 Send to", |ui| {
+            if ui.button("🔵 Bluetooth device").clicked() { app.send_to_bluetooth(); ui.close_menu(); }
         });
         ui.separator();
-        if ui.button("ℹ️  Properties").clicked() { app.show_properties(); ui.close_menu(); }
-        if ui.button("☑️  Select All").clicked() { app.select_all(); ui.close_menu(); }
+        if ui.button("ℹ️ Properties").clicked() { app.show_properties(); ui.close_menu(); }
+        if ui.button("☑️ Select All").clicked() { app.select_all(); ui.close_menu(); }
         ui.separator();
-        ui.menu_button("📄  New Document", |ui| {
+        ui.menu_button("📄 New Document", |ui| {
             let items = [
-                ("📄  Empty File", "empty"),
-                ("📊  LibreOffice Calc.ods (spreadsheet)", "calc"),
-                ("🎨  LibreOffice Draw.odg (drawing/diagram)", "draw"),
-                ("📽  LibreOffice Impress.odp (presentation)", "impress"),
-                ("📝  LibreOffice Writer.odt (word processing)", "writer"),
-                ("📗  MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
-                ("📙  MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
-                ("📘  MS Word.docx (Microsoft Word document)", "docx"),
-                ("📃  Text File.txt (plain text file)", "txt"),
+                ("📄 Empty File", "empty"),
+                ("📊 LibreOffice Calc.ods (spreadsheet)", "calc"),
+                ("🎨 LibreOffice Draw.odg (drawing/diagram)", "draw"),
+                ("📽 LibreOffice Impress.odp (presentation)", "impress"),
+                ("📝 LibreOffice Writer.odt (word processing)", "writer"),
+                ("📗 MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
+                ("📙 MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
+                ("📘 MS Word.docx (Microsoft Word document)", "docx"),
+                ("📃 Text File.txt (plain text file)", "txt"),
             ];
             for (label, key) in items {
                 if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); }
             }
         });
-        if ui.button("⭐  Add Bookmark").clicked() {
+        if ui.button("⭐ Add Bookmark").clicked() {
             let target = if entry.is_dir { entry.path.clone() } else { app.current.clone() };
             app.add_bookmark_path(target);
             app.status = "Bookmark added".to_string();
             ui.close_menu();
         }
-        if ui.button("🔄  Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
+        if ui.button("🔄 Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
     });
 }
 
