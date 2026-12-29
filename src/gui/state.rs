@@ -3,6 +3,7 @@ use crate::gui::apps::{self, AppEntry};
 use crate::gui::network::NetworkSession;
 use crate::net::{ConnectionConfig, Protocol};
 use crate::{copy_path, hash_file, move_path, remove_path, Result, RustyError};
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -236,6 +237,7 @@ pub struct FileManager {
     pub history_index: usize,
     pub entries: Vec<FileEntry>,
     pub selected: Option<PathBuf>,
+    pub selected_many: BTreeSet<PathBuf>,
     pub path_input: String,
     pub search: String,
     pub show_hidden: bool,
@@ -252,6 +254,7 @@ pub struct FileManager {
     pub network_dialog: Option<NetworkDialogState>,
     pub context_menu: Option<PathBuf>,
     pub icon_cache: IconCache,
+    pub cached_apps: Option<Vec<AppEntry>>,
 }
 
 impl FileManager {
@@ -265,6 +268,7 @@ impl FileManager {
             current,
             entries: Vec::new(),
             selected: None,
+            selected_many: BTreeSet::new(),
             search: String::new(),
             show_hidden: false,
             sort_key: SortKey::Name,
@@ -280,6 +284,7 @@ impl FileManager {
             network_dialog: None,
             context_menu: None,
             icon_cache: IconCache::default(),
+            cached_apps: None,
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -305,6 +310,45 @@ impl FileManager {
 
     pub fn clear_error(&mut self) {
         self.error = None;
+    }
+
+    pub fn selected_paths(&self) -> Vec<PathBuf> {
+        if !self.selected_many.is_empty() {
+            return self.selected_many.iter().cloned().collect();
+        }
+        self.selected.clone().into_iter().collect()
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.selected = None; self.selected_many.clear();
+        self.selected_many.clear();
+        self.refresh_details();
+    }
+
+    pub fn select_single(&mut self, path: PathBuf) {
+        self.selected = Some(path);
+        self.selected_many.clear();
+        self.refresh_details();
+    }
+
+    pub fn toggle_select(&mut self, path: PathBuf) {
+        if self.selected_many.is_empty() {
+            if let Some(cur) = self.selected.clone() { self.selected_many.insert(cur); }
+        }
+        if self.selected_many.contains(&path) { self.selected_many.remove(&path); } else { self.selected_many.insert(path.clone()); }
+        self.selected = Some(path);
+        self.refresh_details();
+    }
+
+    pub fn select_range(&mut self, path: PathBuf) {
+        let visible: Vec<PathBuf> = self.visible_entries().into_iter().map(|e| e.path.clone()).collect();
+        let Some(end) = visible.iter().position(|p| p == &path) else { self.select_single(path); return; };
+        let start = self.selected.as_ref().and_then(|s| visible.iter().position(|p| p == s)).unwrap_or(end);
+        let (a,b) = if start <= end { (start,end) } else { (end,start) };
+        self.selected_many.clear();
+        for p in visible[a..=b].iter().cloned() { self.selected_many.insert(p); }
+        self.selected = Some(path);
+        self.refresh_details();
     }
 
     pub fn load(&mut self) -> Result<()> {
@@ -400,7 +444,7 @@ impl FileManager {
             if let Some(net) = &mut self.network {
                 net.navigate(remote);
             }
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             self.details_hash = None;
             self.details_preview = None;
             if let Err(e) = self.load() {
@@ -416,7 +460,7 @@ impl FileManager {
         self.history_index = self.history.len() - 1;
         self.current = target;
         self.path_input = self.current.to_string_lossy().into_owned();
-        self.selected = None;
+        self.selected = None; self.selected_many.clear();
         self.details_hash = None;
         self.details_preview = None;
         if let Err(e) = self.load() {
@@ -429,7 +473,7 @@ impl FileManager {
             if let Some(net) = &mut self.network {
                 net.go_up();
             }
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -445,7 +489,7 @@ impl FileManager {
             if let Some(net) = &mut self.network {
                 net.go_back();
             }
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -455,7 +499,7 @@ impl FileManager {
             self.history_index -= 1;
             self.current = self.history[self.history_index].clone();
             self.path_input = self.current.to_string_lossy().into_owned();
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -467,7 +511,7 @@ impl FileManager {
             if let Some(net) = &mut self.network {
                 net.go_forward();
             }
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -477,7 +521,7 @@ impl FileManager {
             self.history_index += 1;
             self.current = self.history[self.history_index].clone();
             self.path_input = self.current.to_string_lossy().into_owned();
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -492,7 +536,7 @@ impl FileManager {
                     net.path = net.history[index].clone();
                 }
             }
-            self.selected = None;
+            self.selected = None; self.selected_many.clear();
             if let Err(e) = self.load() {
                 self.set_error(e);
             }
@@ -504,7 +548,7 @@ impl FileManager {
         self.history_index = index;
         self.current = self.history[index].clone();
         self.path_input = self.current.to_string_lossy().into_owned();
-        self.selected = None;
+        self.selected = None; self.selected_many.clear();
         if let Err(e) = self.load() {
             self.set_error(e);
         }
@@ -690,15 +734,8 @@ impl FileManager {
     }
 
     pub fn request_delete_selected(&mut self) {
-        let paths: Vec<PathBuf> = self
-            .selected
-            .iter()
-            .filter(|p| !is_unsafe_root(p))
-            .cloned()
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
+        let paths: Vec<PathBuf> = self.selected_paths().into_iter().filter(|p| !is_unsafe_root(p)).collect();
+        if paths.is_empty() { return; }
         self.dialog = Dialog::ConfirmDelete { paths };
     }
 
@@ -708,7 +745,10 @@ impl FileManager {
             self.dialog = Dialog::Input { title: "Open With".to_string(), label: "Command (file appended)".to_string(), value: "xdg-open".to_string(), action: InputAction::NewFolder };
             return;
         }
-        let apps = apps::load_apps();
+        if self.cached_apps.is_none() {
+            self.cached_apps = Some(apps::load_apps());
+        }
+        let apps = self.cached_apps.clone().unwrap_or_default();
         let mime = apps::mime_type_for(&path);
         let recommended = mime.as_deref().map(|m| apps::recommended_for_mime(&apps, m)).unwrap_or_default();
         let selected = recommended.first().copied().or(if apps.is_empty() { None } else { Some(0) });
@@ -735,8 +775,11 @@ impl FileManager {
 
     pub fn select_all(&mut self) {
         let visible: Vec<PathBuf> = self.visible_entries().into_iter().map(|e| e.path.clone()).collect();
-        if let Some(last) = visible.last() { self.selected = Some(last.clone()); self.refresh_details(); }
-        self.status = format!("{} item(s) visible", visible.len());
+        self.selected_many.clear();
+        for p in &visible { self.selected_many.insert(p.clone()); }
+        self.selected = visible.last().cloned();
+        self.refresh_details();
+        self.status = format!("Selected {} item(s)", visible.len());
     }
 
     pub fn open_terminal_here(&mut self) {
@@ -822,7 +865,7 @@ impl FileManager {
         match failed {
             None => {
                 self.status = format!("Deleted {} item(s)", paths.len());
-                self.selected = None;
+                self.selected = None; self.selected_many.clear();
                 if let Err(e) = self.load() {
                     self.set_error(e);
                 }
@@ -922,17 +965,13 @@ impl FileManager {
     }
 
     pub fn copy_selected(&mut self) {
-        if let Some(path) = self.selected.clone() {
-            self.clipboard = Clipboard::Copy(vec![path]);
-            self.status = "Copied to clipboard".to_string();
-        }
+        let paths = self.selected_paths();
+        if !paths.is_empty() { self.clipboard = Clipboard::Copy(paths.clone()); self.status = format!("Copied {} item(s)", paths.len()); }
     }
 
     pub fn cut_selected(&mut self) {
-        if let Some(path) = self.selected.clone() {
-            self.clipboard = Clipboard::Cut(vec![path]);
-            self.status = "Cut to clipboard".to_string();
-        }
+        let paths = self.selected_paths();
+        if !paths.is_empty() { self.clipboard = Clipboard::Cut(paths.clone()); self.status = format!("Cut {} item(s)", paths.len()); }
     }
 
     pub fn paste(&mut self) {
@@ -1013,7 +1052,7 @@ impl FileManager {
             KeyAction::Cut => self.cut_selected(),
             KeyAction::Paste => self.paste(),
             KeyAction::Escape => {
-                self.selected = None;
+                self.selected = None; self.selected_many.clear();
                 self.refresh_details();
             }
         }
@@ -1101,7 +1140,7 @@ impl FileManager {
                 self.local_current = self.current.clone();
                 self.network = Some(session);
                 self.network_dialog = None;
-                self.selected = None;
+                self.selected = None; self.selected_many.clear();
                 self.status = "Connected".to_string();
                 if let Err(e) = self.load() {
                     self.set_error(e);
@@ -1115,7 +1154,8 @@ impl FileManager {
         self.network = None;
         self.current = self.local_current.clone();
         self.path_input = self.current.to_string_lossy().into_owned();
-        self.selected = None;
+        self.selected = None; self.selected_many.clear();
+        self.selected_many.clear();
         self.details_hash = None;
         self.details_preview = None;
         self.status = "Disconnected".to_string();
@@ -1125,22 +1165,16 @@ impl FileManager {
     }
 
     pub fn download_selected(&mut self) {
-        let Some(path) = self.selected.clone() else {
-            return;
-        };
-        if !self.is_remote() {
-            self.set_error(RustyError::invalid("download is available in remote mode"));
-            return;
-        }
-        let remote = path.to_string_lossy().to_string();
+        let paths = self.selected_paths();
+        if paths.is_empty() { return; }
+        if !self.is_remote() { self.set_error(RustyError::invalid("download is available in remote mode")); return; }
         let dest = self.local_current.clone();
-        let Some(net) = &mut self.network else {
-            return;
-        };
-        match net.download_to_local(&remote, &dest) {
-            Ok(()) => self.status = format!("Downloaded to {}", dest.display()),
-            Err(e) => self.set_error(e),
+        for path in paths {
+            let remote = path.to_string_lossy().to_string();
+            let Some(net) = &mut self.network else { return; };
+            if let Err(e) = net.download_to_local(&remote, &dest) { self.set_error(e); return; }
         }
+        self.status = format!("Downloaded to {}", dest.display());
     }
 
     pub fn upload_local_path(&mut self, local: &str) {

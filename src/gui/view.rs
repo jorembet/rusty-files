@@ -123,6 +123,8 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("●").color(if app.is_remote() { Color32::from_rgb(110, 210, 140) } else { Color32::from_rgb(120, 170, 255) }));
+                let count = if app.selected_many.is_empty() { usize::from(app.selected.is_some()) } else { app.selected_many.len() };
+                if count > 0 { ui.label(RichText::new(format!("{} selected", count)).color(Color32::from_rgb(140, 190, 255))); ui.separator(); }
                 ui.label(RichText::new(&app.status).color(Color32::from_rgb(200, 206, 216)));
                 if let Some(error) = &app.error {
                     ui.separator();
@@ -225,27 +227,29 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
             for entry in visible {
                 let is_selected = app.selected.as_ref() == Some(&entry.path);
                 let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
-                let response = ui
-                    .horizontal(|ui| {
-                        icons::draw(ui, kind);
-                        let r = ui
-                            .selectable_label(is_selected, RichText::new(&entry.name).monospace());
-                        ui.label(format!("{:>10}", format_size(entry.size)));
-                        ui.label(RichText::new(icons::badge(kind)).weak());
-                        r
-                    })
-                    .inner;
-                if response.clicked() {
-                    app.selected = Some(entry.path.clone());
-                    app.refresh_details();
-                }
-                if response.double_clicked() {
-                    app.selected = Some(entry.path.clone());
-                    app.open_selected();
-                }
-                response.context_menu(|ui| {
-                    app.selected = Some(entry.path.clone());
-                    app.refresh_details();
+                let is_marked = is_selected || app.selected_many.contains(&entry.path);
+            let response = ui
+                .horizontal(|ui| {
+                    icons::draw(ui, kind);
+                    let r = ui.selectable_label(is_marked, RichText::new(&entry.name).monospace());
+                    ui.label(format!("{:>10}", format_size(entry.size)));
+                    ui.label(RichText::new(icons::badge(kind)).weak());
+                    r
+                })
+                .inner;
+            if response.clicked() {
+                let ctrl = ui.input(|i| i.modifiers.command);
+                let shift = ui.input(|i| i.modifiers.shift);
+                if ctrl { app.toggle_select(entry.path.clone()); }
+                else if shift { app.select_range(entry.path.clone()); }
+                else { app.select_single(entry.path.clone()); }
+            }
+            if response.double_clicked() {
+                app.select_single(entry.path.clone());
+                app.open_selected();
+            }
+            response.context_menu(|ui| {
+                if !app.selected_many.contains(&entry.path) { app.select_single(entry.path.clone()); }
                     if ui.button("Open").clicked() { app.open_selected(); ui.close_menu(); }
                     if ui.button("Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
                     ui.separator();

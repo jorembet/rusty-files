@@ -122,7 +122,7 @@ fn load_svg(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     let tree = resvg::usvg::Tree::from_data(&data, &opt).ok()?;
     let size = tree.size().to_int_size();
     let (w, h) = (size.width().max(1), size.height().max(1));
-    let target = 48u32;
+    let target = 32u32;
     let (tw, th) = if w >= h {
         (target, ((h as f32 / w as f32) * target as f32).round().max(1.0) as u32)
     } else {
