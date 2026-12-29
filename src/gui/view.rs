@@ -1105,6 +1105,14 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             resp.context_menu(|ui| { render_background_menu(app, ui); });
         }
     });
+    // also cover viewport area below scroll content (when content shorter than viewport)
+    let vp = ui.clip_rect();
+    let used_bottom = ui.min_rect().bottom();
+    let below = egui::Rect::from_min_max(egui::pos2(vp.left(), used_bottom.max(vp.top()).min(vp.bottom())), vp.right_bottom());
+    if below.height() > 4.0 {
+        let resp = ui.interact(below, ui.id().with("list_empty_vp"), egui::Sense::click());
+        resp.context_menu(|ui| { render_background_menu(app, ui); });
+    }
 }
 
 fn render_grid(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
