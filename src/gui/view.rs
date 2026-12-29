@@ -1173,6 +1173,10 @@ fn handle_entry_interaction(
             app.copy_selected();
             ui.close_menu();
         }
+        let can_paste = !matches!(app.clipboard, crate::gui::state::Clipboard::Empty);
+        ui.add_enabled_ui(can_paste, |ui| {
+            if ui.button("📌 Paste Files").clicked() { app.paste(); ui.close_menu(); }
+        });
         ui.menu_button("📑 Copy Path", |ui| {
             if ui.button("📍 Copy Full Path").clicked() {
                 ui.ctx().copy_text(entry.path.to_string_lossy().to_string());
