@@ -71,7 +71,42 @@ fn parse_desktop(path: &Path) -> Option<AppEntry> {
     })
 }
 
+use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static APPS_CACHE: OnceLock<Mutex<Option<Vec<AppEntry>>>> = OnceLock::new();
+static APPS_LOADING: AtomicBool = AtomicBool::new(false);
+
+fn cache_cell() -> &'static Mutex<Option<Vec<AppEntry>>> {
+    APPS_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+pub fn preload_apps_async() {
+    if try_load_apps().is_some() { return; }
+    if APPS_LOADING.swap(true, Ordering::SeqCst) { return; }
+    std::thread::spawn(|| {
+        let apps = load_apps_inner();
+        if let Ok(mut g) = cache_cell().lock() { *g = Some(apps); }
+        APPS_LOADING.store(false, Ordering::SeqCst);
+    });
+}
+
+pub fn apps_ready() -> bool {
+    try_load_apps().is_some()
+}
+
+pub fn try_load_apps() -> Option<Vec<AppEntry>> {
+    cache_cell().lock().ok().and_then(|g| g.clone())
+}
+
 pub fn load_apps() -> Vec<AppEntry> {
+    if let Some(apps) = try_load_apps() { return apps; }
+    let apps = load_apps_inner();
+    if let Ok(mut g) = cache_cell().lock() { *g = Some(apps.clone()); }
+    apps
+}
+
+fn load_apps_inner() -> Vec<AppEntry> {
     let mut apps = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for dir in desktop_dirs() {

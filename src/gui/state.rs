@@ -75,6 +75,17 @@ pub enum Clipboard {
     Cut(Vec<PathBuf>),
 }
 
+#[derive(Debug, Clone)]
+pub enum PreviewContent {
+    None,
+    Text(String),
+    Image { path: PathBuf },
+    Media { kind: String, path: PathBuf, name: String },
+    Document { kind: String, path: PathBuf, name: String },
+    TooLarge,
+    Binary,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyAction {
     Up,
@@ -87,6 +98,14 @@ pub enum KeyAction {
     Cut,
     Paste,
     Escape,
+}
+
+#[derive(Debug, Clone)]
+pub struct SidebarPlace {
+    pub name: String,
+    pub path: PathBuf,
+    pub icon: &'static str,
+    pub bookmark: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -132,14 +151,31 @@ impl Default for NetworkDialogState {
     }
 }
 
-fn connections_path() -> Option<PathBuf> {
+fn config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
-    Some(
-        PathBuf::from(home)
-            .join(".config")
-            .join("rusty-files")
-            .join("connections.tsv"),
-    )
+    Some(PathBuf::from(home).join(".config").join("rusty-files"))
+}
+
+fn connections_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("connections.tsv"))
+}
+
+fn bookmarks_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("bookmarks.txt"))
+}
+
+fn load_bookmarks() -> Vec<PathBuf> {
+    let Some(path) = bookmarks_path() else { return Vec::new(); };
+    let Ok(text) = fs::read_to_string(&path) else { return Vec::new(); };
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).map(PathBuf::from).filter(|p| p.exists()).collect()
+}
+
+fn save_bookmarks(items: &[PathBuf]) {
+    let Some(dir) = config_dir() else { return; };
+    let _ = fs::create_dir_all(&dir);
+    let Some(path) = bookmarks_path() else { return; };
+    let text = items.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n");
+    let _ = fs::write(path, text);
 }
 
 fn esc(s: &str) -> String {
@@ -266,6 +302,7 @@ pub struct FileManager {
     pub show_details: bool,
     pub details_hash: Option<String>,
     pub details_preview: Option<String>,
+    pub preview: PreviewContent,
     pub network: Option<NetworkSession>,
     pub network_dialog: Option<NetworkDialogState>,
     pub context_menu: Option<PathBuf>,
@@ -274,9 +311,41 @@ pub struct FileManager {
     pub view_mode: ViewMode,
     pub icon_scale: f32,
     pub col_widths: Vec<f32>,
+    pub bookmarks: Vec<PathBuf>,
 }
 
 impl FileManager {
+    pub fn sidebar_places(&self) -> Vec<SidebarPlace> {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+        let mut places = vec![
+            SidebarPlace { name: "My Computer".to_string(), path: PathBuf::from("/"), icon: "computer", bookmark: false },
+            SidebarPlace { name: "Home".to_string(), path: home.clone(), icon: "user-home", bookmark: false },
+        ];
+        for (name, _icon, sub) in [("Documents","folder-documents","Documents"),("Downloads","folder-download","Downloads"),("Pictures","folder-pictures","Pictures"),("Music","folder-music","Music"),("Movies","folder-videos","Videos")] {
+            let p = home.join(sub);
+            if p.exists() { places.push(SidebarPlace { name: name.to_string(), path: p, icon: "folder", bookmark: false }); }
+        }
+        places.push(SidebarPlace { name: "Network".to_string(), path: PathBuf::from("/mnt"), icon: "network-server", bookmark: false });
+        for b in &self.bookmarks {
+            let name = b.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| b.to_string_lossy().into_owned());
+            places.push(SidebarPlace { name, path: b.clone(), icon: "folder", bookmark: true });
+        }
+        places
+    }
+    pub fn add_bookmark_current(&mut self) {
+        if self.is_remote() { self.status = "Cannot bookmark remote location".to_string(); return; }
+        let p = self.current.clone();
+        if self.bookmarks.iter().any(|b| b == &p) { self.status = "Bookmark already exists".to_string(); return; }
+        self.bookmarks.push(p); save_bookmarks(&self.bookmarks); self.status = "Bookmark added".to_string();
+    }
+    pub fn add_bookmark_path(&mut self, path: PathBuf) {
+        if self.bookmarks.iter().any(|b| b == &path) { self.status = "Bookmark already exists".to_string(); return; }
+        self.bookmarks.push(path); save_bookmarks(&self.bookmarks);
+    }
+    pub fn remove_bookmark(&mut self, path: &Path) {
+        self.bookmarks.retain(|b| b != path); save_bookmarks(&self.bookmarks); self.status = "Bookmark removed".to_string();
+    }
+
     fn enrich_local_entry(path: &Path, name: String, is_dir: bool, is_symlink: bool, size: u64, modified: Option<SystemTime>) -> FileEntry {
         let (accessed, created, mode) = fs::metadata(path).ok().map(|m| {
             #[cfg(unix)]
@@ -310,6 +379,7 @@ impl FileManager {
             show_details: true,
             details_hash: None,
             details_preview: None,
+            preview: PreviewContent::None,
             network: None,
             network_dialog: None,
             context_menu: None,
@@ -318,6 +388,7 @@ impl FileManager {
             view_mode: ViewMode::List,
             icon_scale: 1.0,
             col_widths: vec![300.0, 90.0, 110.0, 130.0, 170.0, 170.0, 170.0, 220.0, 60.0],
+            bookmarks: load_bookmarks(),
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -659,52 +730,65 @@ impl FileManager {
     pub fn refresh_details(&mut self) {
         self.details_hash = None;
         self.details_preview = None;
-        let Some(path) = self.selected.clone() else {
-            return;
-        };
+        self.preview = PreviewContent::None;
+        let Some(path) = self.selected.clone() else { return; };
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+        let is_image = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"ico"|"tif"|"tiff"|"svg");
+        let is_audio = matches!(ext.as_str(), "mp3"|"flac"|"wav"|"ogg"|"aac"|"m4a"|"opus"|"wma");
+        let is_video = matches!(ext.as_str(), "mp4"|"mkv"|"avi"|"mov"|"webm"|"m4v"|"wmv"|"flv");
+        let is_pdf = ext == "pdf";
+        let is_html = matches!(ext.as_str(), "html"|"htm");
+
         if self.is_remote() {
             let remote = path.to_string_lossy().to_string();
             let is_dir = self.entries.iter().any(|e| e.path == path && e.is_dir);
-            if is_dir {
+            if is_dir { return; }
+            let size = self.entries.iter().find(|e| e.path == path).map(|e| e.size).unwrap_or(0);
+            if is_image || is_audio || is_video || is_pdf || is_html {
+                let limit = if is_video { 40 * 1024 * 1024 } else { 20 * 1024 * 1024 };
+                if size > limit { self.preview = PreviewContent::TooLarge; self.details_preview = Some("<file too large for preview>".to_string()); return; }
+                let Some(net) = &mut self.network else { return; };
+                if let Ok(data) = net.read(&remote) {
+                    let tmp = std::env::temp_dir().join("rusty-files-preview");
+                    let _ = fs::create_dir_all(&tmp);
+                    let local = tmp.join(&name);
+                    if std::fs::write(&local, &data).is_ok() {
+                        if is_image { self.preview = PreviewContent::Image { path: local }; }
+                        else if is_audio || is_video { self.preview = PreviewContent::Media { kind: if is_audio { "Audio".to_string() } else { "Video".to_string() }, path: local, name }; }
+                        else if is_pdf { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: local, name }; }
+                        else { self.preview = PreviewContent::Document { kind: "HTML".to_string(), path: local, name }; }
+                    }
+                }
                 return;
             }
-            let size = self
-                .entries
-                .iter()
-                .find(|e| e.path == path)
-                .map(|e| e.size)
-                .unwrap_or(0);
-            if size > PREVIEW_LIMIT as u64 {
-                self.details_preview = Some("<file too large for preview>".to_string());
-                return;
-            }
-            let Some(net) = &mut self.network else {
-                return;
-            };
+            if size > PREVIEW_LIMIT as u64 { self.preview = PreviewContent::TooLarge; self.details_preview = Some("<file too large for preview>".to_string()); return; }
+            let Some(net) = &mut self.network else { return; };
             if let Ok(data) = net.read(&remote) {
                 if data.len() <= PREVIEW_LIMIT {
-                    self.details_preview = Some(match String::from_utf8(data) {
-                        Ok(text) => text,
-                        Err(_) => "<binary file>".to_string(),
-                    });
-                } else {
-                    self.details_preview = Some("<file too large for preview>".to_string());
+                    match String::from_utf8(data) {
+                        Ok(text) => { self.details_preview = Some(text.clone()); self.preview = PreviewContent::Text(text); }
+                        Err(_) => { self.details_preview = Some("<binary file>".to_string()); self.preview = PreviewContent::Binary; }
+                    }
                 }
             }
             return;
         }
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(_) => return,
-        };
-        if !meta.is_dir() && meta.len() <= PREVIEW_LIMIT as u64 {
-            if let Ok(mut file) = File::open(&path) {
-                let mut buf = Vec::new();
-                if file.read_to_end(&mut buf).is_ok() {
-                    self.details_preview = Some(match String::from_utf8(buf) {
-                        Ok(text) => text,
-                        Err(_) => "<binary file>".to_string(),
-                    });
+
+        let meta = match fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => return };
+        if meta.is_dir() { return; }
+        if is_image { self.preview = PreviewContent::Image { path: path.clone() }; return; }
+        if is_audio { self.preview = PreviewContent::Media { kind: "Audio".to_string(), path: path.clone(), name: name.clone() }; return; }
+        if is_video { self.preview = PreviewContent::Media { kind: "Video".to_string(), path: path.clone(), name: name.clone() }; return; }
+        if is_pdf { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: path.clone(), name: name.clone() }; return; }
+        if is_html { self.preview = PreviewContent::Document { kind: "HTML".to_string(), path: path.clone(), name }; return; }
+        if meta.len() > PREVIEW_LIMIT as u64 { self.preview = PreviewContent::TooLarge; self.details_preview = Some("<file too large for preview>".to_string()); return; }
+        if let Ok(mut file) = File::open(&path) {
+            let mut buf = Vec::new();
+            if file.read_to_end(&mut buf).is_ok() {
+                match String::from_utf8(buf) {
+                    Ok(text) => { self.details_preview = Some(text.clone()); self.preview = PreviewContent::Text(text); }
+                    Err(_) => { self.details_preview = Some("<binary file>".to_string()); self.preview = PreviewContent::Binary; }
                 }
             }
         }
@@ -794,6 +878,13 @@ impl FileManager {
         self.dialog = Dialog::ConfirmDelete { paths };
     }
 
+    pub fn preload_open_with(&mut self) {
+        if self.cached_apps.is_none() {
+            if let Some(apps) = apps::try_load_apps() { self.cached_apps = Some(apps); }
+            else { apps::preload_apps_async(); }
+        }
+    }
+
     pub fn start_open_with(&mut self) {
         let Some(path) = self.selected.clone() else { return; };
         if self.is_remote() {
@@ -801,7 +892,8 @@ impl FileManager {
             return;
         }
         if self.cached_apps.is_none() {
-            self.cached_apps = Some(apps::load_apps());
+            if let Some(apps) = apps::try_load_apps() { self.cached_apps = Some(apps); }
+            else { apps::preload_apps_async(); self.status = "Loading applications… open Open With again in a moment".to_string(); return; }
         }
         let apps = self.cached_apps.clone().unwrap_or_default();
         let mime = apps::mime_type_for(&path);

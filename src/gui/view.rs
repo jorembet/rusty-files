@@ -6,6 +6,9 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn render(app: &mut FileManager, ctx: &egui::Context) {
+    let had_cache = app.cached_apps.is_some();
+    app.preload_open_with();
+    if !had_cache && app.cached_apps.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
     collect_shortcuts(app, ctx);
 
     egui::TopBottomPanel::top("toolbar")
@@ -68,38 +71,73 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
 
     egui::SidePanel::left("places")
         .resizable(true)
-        .default_width(200.0)
+        .default_width(220.0)
+        .frame(egui::Frame::none().fill(Color32::from_rgb(32, 35, 43)).inner_margin(egui::Margin::symmetric(10.0, 10.0)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(50, 56, 68))))
         .show(ctx, |ui| {
-            ui.heading("Places");
-            ui.separator();
-            for (label, path) in quick_places() {
-                if ui.selectable_label(app.current == path, label).clicked() {
-                    app.navigate(path);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Places").size(15.0).strong().color(Color32::from_rgb(210,215,225)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("+").on_hover_text("Bookmark current folder").clicked() { app.add_bookmark_current(); }
+                });
+            });
+            ui.add_space(6.0);
+            let places = app.sidebar_places();
+            for place in places {
+                let selected = app.current == place.path;
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+                let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
+                if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
+                let icon = match place.icon { "computer" => "🖥", "user-home" => "🏠", "network-server" => "🌐", _ => "📁" };
+                ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("{}  {}", icon, place.name), egui::FontId::proportional(13.0), Color32::from_rgb(230, 233, 238));
+                if resp.clicked() {
+                    if place.name == "My Computer" { app.navigate(PathBuf::from("/")); }
+                    else { app.navigate(place.path.clone()); }
                 }
+                resp.context_menu(|ui| {
+                    if ui.button("Open").clicked() { app.navigate(place.path.clone()); ui.close_menu(); }
+                    if place.bookmark {
+                        if ui.button("Remove Bookmark").clicked() { app.remove_bookmark(&place.path); ui.close_menu(); }
+                    } else if !app.is_remote() && place.path.is_dir() {
+                        if ui.button("Add to Bookmarks").clicked() { app.add_bookmark_path(place.path.clone()); app.status = "Bookmark added".to_string(); ui.close_menu(); }
+                    }
+                });
             }
+
+            ui.add_space(10.0);
             ui.separator();
-            ui.heading("History");
-            let history: Vec<(usize, String)> = app
-                .history
-                .iter()
-                .enumerate()
-                .rev()
-                .take(12)
-                .map(|(index, path)| {
-                    let label = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| path.display().to_string());
-                    (index, label)
-                })
-                .collect();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Network").size(14.0).strong().color(Color32::from_rgb(210,215,225)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Connect").clicked() { app.open_network_dialog(); }
+                });
+            });
+            ui.add_space(4.0);
+            if let Some(net) = &app.network {
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
+                if resp.hovered() { ui.painter().rect_filled(rect, 6.0, Color32::from_rgb(48,54,66)); }
+                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, format!("● {}", net.config.host), egui::FontId::proportional(12.5), Color32::from_rgb(120, 210, 140));
+                if resp.clicked() { app.open_network_dialog(); }
+                if ui.small_button("Disconnect").clicked() { app.disconnect_network(); }
+            } else {
+                ui.label(RichText::new("No active connection").color(Color32::from_rgb(140, 145, 155)));
+            }
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.label(RichText::new("History").size(14.0).strong().color(Color32::from_rgb(210,215,225)));
+            let history: Vec<(usize, String)> = app.history.iter().enumerate().rev().take(10).map(|(index, path)| {
+                let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+                (index, label)
+            }).collect();
             for (index, label) in history {
-                if ui
-                    .selectable_label(index == app.history_index, label)
-                    .clicked()
-                {
-                    app.select_history(index);
-                }
+                let selected = index == app.history_index;
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
+                let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
+                if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
+                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), Color32::from_rgb(220, 224, 232));
+                if resp.clicked() { app.select_history(index); }
             }
         });
 
@@ -496,13 +534,69 @@ fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {
     }
     ui.separator();
     ui.label("Preview:");
-    if let Some(preview) = &app.details_preview {
-        let preview: String = preview.chars().take(8000).collect();
-        ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-            ui.label(RichText::new(preview).monospace());
-        });
-    } else {
-        ui.label("(no preview)");
+    match &app.preview.clone() {
+        crate::gui::state::PreviewContent::Image { path } => {
+            let tex_id = egui::Id::new(("img-preview", path.display().to_string()));
+            let mut tex: Option<egui::TextureHandle> = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(tex_id));
+            if tex.is_none() {
+                if let Ok(img) = image::open(path) {
+                    let img = img.thumbnail(1200, 1200).to_rgba8();
+                    let (w,h) = img.dimensions();
+                    let t = ui.ctx().load_texture(format!("preview:{}", path.display()), egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &img.into_raw()), egui::TextureOptions::LINEAR);
+                    ui.ctx().data_mut(|d| d.insert_temp(tex_id, t.clone()));
+                    tex = Some(t);
+                }
+            }
+            if let Some(t) = tex {
+                let size = t.size_vec2();
+                let max_w = ui.available_width().max(100.0);
+                let scale = (max_w / size.x).min(260.0 / size.y).min(1.0);
+                ui.image((t.id(), size * scale));
+            } else {
+                ui.label("(unable to preview image)");
+            }
+        }
+        crate::gui::state::PreviewContent::Media { kind, path, name } => {
+            ui.label(RichText::new(format!("{}: {}", kind, name)).strong());
+            ui.label(RichText::new(path.display().to_string()).monospace().small());
+            ui.add_space(6.0);
+            if ui.button(format!("▶ Play {}", kind.to_lowercase())).clicked() {
+                let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+            }
+            ui.label(RichText::new("Playback uses your system player (xdg-open).").small().color(Color32::from_rgb(160,165,175)));
+        }
+        crate::gui::state::PreviewContent::Document { kind, path, name } => {
+            ui.label(RichText::new(format!("{}: {}", kind, name)).strong());
+            ui.label(RichText::new(path.display().to_string()).monospace().small());
+            ui.add_space(6.0);
+            if ui.button(format!("Open {}", kind)).clicked() {
+                let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+            }
+            if kind == "HTML" {
+                if let Ok(text) = std::fs::read_to_string(path) {
+                    let snippet: String = text.chars().take(4000).collect();
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("HTML source (snippet):").small());
+                    ScrollArea::vertical().max_height(220.0).show(ui, |ui| { ui.label(RichText::new(snippet).monospace().size(11.0)); });
+                }
+            } else {
+                ui.label(RichText::new("PDF preview opens in your system viewer.").small().color(Color32::from_rgb(160,165,175)));
+            }
+        }
+        crate::gui::state::PreviewContent::Text(t) => {
+            let preview: String = t.chars().take(8000).collect();
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| { ui.label(RichText::new(preview).monospace()); });
+        }
+        crate::gui::state::PreviewContent::TooLarge => { ui.label("<file too large for preview>"); }
+        crate::gui::state::PreviewContent::Binary => { ui.label("<binary file>"); }
+        crate::gui::state::PreviewContent::None => {
+            if let Some(preview) = &app.details_preview {
+                let preview: String = preview.chars().take(8000).collect();
+                ScrollArea::vertical().max_height(300.0).show(ui, |ui| { ui.label(RichText::new(preview).monospace()); });
+            } else {
+                ui.label("(no preview)");
+            }
+        }
     }
 }
 
