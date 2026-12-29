@@ -9,6 +9,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     let had_cache = app.cached_apps.is_some();
     app.preload_open_with();
     if !had_cache && app.cached_apps.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
+    apply_font_scale(ctx, app.ui_font_scale);
     collect_shortcuts(app, ctx);
 
     egui::TopBottomPanel::top("toolbar")
@@ -52,6 +53,16 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 ui.add(egui::TextEdit::singleline(&mut app.search).desired_width(160.0).hint_text("Search..."));
                 ui.checkbox(&mut app.show_hidden, "Hidden");
                 ui.checkbox(&mut app.show_details, "Details");
+                ui.separator();
+                if ui.small_button("A-").on_hover_text("Perkecil font").clicked() {
+                    app.ui_font_scale = (app.ui_font_scale - 0.1).max(0.8);
+                    crate::gui::state::save_ui_font_scale(app.ui_font_scale);
+                }
+                ui.label(RichText::new(format!("{}%", (app.ui_font_scale * 100.0) as i32)).small());
+                if ui.small_button("A+").on_hover_text("Perbesar font").clicked() {
+                    app.ui_font_scale = (app.ui_font_scale + 0.1).min(2.0);
+                    crate::gui::state::save_ui_font_scale(app.ui_font_scale);
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mode = if app.is_remote() { "Network" } else { "Local" };
                     ui.label(RichText::new(mode).color(Color32::from_rgb(120, 190, 255)).small());
@@ -79,7 +90,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
                 if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
                 let icon = match place.icon { "computer" => "🖥", "user-home" => "🏠", "network-server" => "🌐", _ => "📁" };
-                ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("{}  {}", icon, place.name), egui::FontId::proportional(13.0), Color32::from_rgb(230, 233, 238));
+                ui.painter().text(rect.left_center() + egui::vec2(10.0, 0.0), Align2::LEFT_CENTER, format!("{}  {}", icon, place.name), egui::FontId::proportional(13.0 * app.ui_font_scale), Color32::from_rgb(230, 233, 238));
                 if resp.clicked() {
                     if place.name == "My Computer" { app.navigate(PathBuf::from("/")); }
                     else { app.navigate(place.path.clone()); }
@@ -123,11 +134,11 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 }
                 if !drew {
                     let fallback = if dev.removable { "⏏" } else { "🗄" };
-                    ui.painter().text(icon_rect.center(), Align2::CENTER_CENTER, fallback, egui::FontId::proportional(14.0), Color32::from_rgb(220,225,235));
+                    ui.painter().text(icon_rect.center(), Align2::CENTER_CENTER, fallback, egui::FontId::proportional(14.0 * app.ui_font_scale), Color32::from_rgb(220,225,235));
                 }
                 let label = if mounted { format!("{} ({})", dev.name, dev.size) } else { format!("{} ({}, not mounted)", dev.name, dev.size) };
                 let color = if mounted { Color32::from_rgb(225,228,235) } else { Color32::from_rgb(170,175,185) };
-                ui.painter().text(rect.left_center() + egui::vec2(34.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), color);
+                ui.painter().text(rect.left_center() + egui::vec2(34.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5 * app.ui_font_scale), color);
                 if resp.clicked() {
                     if let Some(mp) = dev.mountpoint.clone() { app.navigate(mp); }
                     else { app.mount_device(&dev); }
@@ -155,7 +166,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
             if let Some(net) = &app.network {
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::click());
                 if resp.hovered() { ui.painter().rect_filled(rect, 6.0, Color32::from_rgb(48,54,66)); }
-                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, format!("● {}", net.config.host), egui::FontId::proportional(12.5), Color32::from_rgb(120, 210, 140));
+                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, format!("● {}", net.config.host), egui::FontId::proportional(12.5 * app.ui_font_scale), Color32::from_rgb(120, 210, 140));
                 if resp.clicked() { app.open_network_dialog(); }
                 if ui.small_button("Disconnect").clicked() { app.disconnect_network(); }
             } else {
@@ -175,7 +186,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.0), egui::Sense::click());
                 let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
                 if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
-                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), Color32::from_rgb(220, 224, 232));
+                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5 * app.ui_font_scale), Color32::from_rgb(220, 224, 232));
                 if resp.clicked() { app.select_history(index); }
             }
         });
@@ -288,7 +299,7 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
 
 fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
     let row_h = 28.0 * app.icon_scale;
-    let text = 12.5 * app.icon_scale;
+    let text = 12.5 * app.icon_scale * app.ui_font_scale;
     let pad = 10.0 * app.icon_scale;
     let names = ["Name", "Size", "Type", "Permissions", "Modified", "Accessed", "Created", "Detailed Type", "Star"];
     let keys = [SortKey::Name, SortKey::Size, SortKey::Type, SortKey::Permissions, SortKey::Modified, SortKey::Accessed, SortKey::Created, SortKey::DetailedType, SortKey::Star];
@@ -374,7 +385,7 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
                     } else {
                         let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(3.0,1.0), small.right_bottom()-egui::vec2(3.0,1.0));
                         pnt.rect_filled(body, 2.0, c.gamma_multiply(0.18)); pnt.rect_stroke(body, 2.0, stroke);
-                        pnt.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(7.0*app.icon_scale), c);
+                        pnt.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(7.0*app.icon_scale*app.ui_font_scale), c);
                     }
                 }
             }
@@ -455,7 +466,7 @@ fn render_grid(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
                     }
                 }
                 let name = truncate_name(&entry.name, 18);
-                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 18.0 * app.icon_scale), egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(12.0 * app.icon_scale), Color32::from_rgb(225, 228, 235));
+                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 18.0 * app.icon_scale), egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(12.0 * app.icon_scale * app.ui_font_scale), Color32::from_rgb(225, 228, 235));
                 let response = response.on_hover_text(entry.name.clone());
                 handle_entry_interaction(app, ui, entry, response);
             }
@@ -535,6 +546,23 @@ fn truncate_name(name: &str, max: usize) -> String {
     let mut s: String = name.chars().take(max.saturating_sub(1)).collect();
     s.push('…');
     s
+}
+
+fn apply_font_scale(ctx: &egui::Context, scale: f32) {
+    let scale = scale.clamp(0.8, 2.0);
+    let id = egui::Id::new("ui_font_scale_applied");
+    let prev: f32 = ctx.data(|d| d.get_temp(id).unwrap_or(0.0));
+    if (prev - scale).abs() < 0.01 { return; }
+    let mut style = (*ctx.style()).clone();
+    style.text_styles = [
+        (egui::TextStyle::Small, egui::FontId::proportional(11.0 * scale)),
+        (egui::TextStyle::Body, egui::FontId::proportional(13.0 * scale)),
+        (egui::TextStyle::Button, egui::FontId::proportional(13.0 * scale)),
+        (egui::TextStyle::Heading, egui::FontId::proportional(18.0 * scale)),
+        (egui::TextStyle::Monospace, egui::FontId::monospace(12.0 * scale)),
+    ].into();
+    ctx.set_style(style);
+    ctx.data_mut(|d| d.insert_temp(id, scale));
 }
 
 fn clip_text(s: &str, max_chars: usize) -> String {

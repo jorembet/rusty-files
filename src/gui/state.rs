@@ -215,6 +215,26 @@ fn save_bookmarks(items: &[PathBuf]) {
     let _ = fs::write(path, text);
 }
 
+fn settings_path() -> Option<PathBuf> { Some(config_dir()?.join("settings.conf")) }
+
+pub fn load_ui_font_scale() -> f32 {
+    let Some(path) = settings_path() else { return 1.0; };
+    let Ok(text) = fs::read_to_string(path) else { return 1.0; };
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("ui_font_scale=") {
+            if let Ok(n) = v.trim().parse::<f32>() { return n.clamp(0.8, 2.0); }
+        }
+    }
+    1.0
+}
+
+pub fn save_ui_font_scale(scale: f32) {
+    let Some(dir) = config_dir() else { return; };
+    let _ = fs::create_dir_all(&dir);
+    let Some(path) = settings_path() else { return; };
+    let _ = fs::write(path, format!("ui_font_scale={:.2}\n", scale.clamp(0.8, 2.0)));
+}
+
 fn esc(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\t', "\\t")
@@ -349,6 +369,7 @@ pub struct FileManager {
     pub icon_scale: f32,
     pub col_widths: Vec<f32>,
     pub bookmarks: Vec<PathBuf>,
+    pub ui_font_scale: f32,
 }
 
 impl FileManager {
@@ -506,6 +527,7 @@ impl FileManager {
             icon_scale: 1.0,
             col_widths: vec![300.0, 90.0, 110.0, 130.0, 170.0, 170.0, 170.0, 220.0, 60.0],
             bookmarks: load_bookmarks(),
+            ui_font_scale: load_ui_font_scale(),
         };
         if let Err(e) = app.load() {
             app.set_error(e);
