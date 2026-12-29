@@ -184,13 +184,6 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
 
 fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.label("Sort:");
-        for (label, key) in [("Name", SortKey::Name), ("Size", SortKey::Size), ("Modified", SortKey::Modified)] {
-            if ui.selectable_label(app.sort_key == key, label).clicked() { app.sort_key = key; app.sort_entries(); }
-        }
-        let order_label = match app.sort_order { SortOrder::Asc => "↑ Asc", SortOrder::Desc => "↓ Desc" };
-        if ui.button(order_label).clicked() { app.sort_order = match app.sort_order { SortOrder::Asc => SortOrder::Desc, SortOrder::Desc => SortOrder::Asc }; app.sort_entries(); }
-        ui.separator();
         ui.label("View:");
         if ui.selectable_label(app.view_mode == ViewMode::List, "☰ List").clicked() { app.view_mode = ViewMode::List; }
         if ui.selectable_label(app.view_mode == ViewMode::Grid, "▦ Icons").clicked() { app.view_mode = ViewMode::Grid; }
@@ -198,6 +191,9 @@ fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
         if ui.button("−").on_hover_text("Perkecil").clicked() { app.icon_scale = (app.icon_scale - 0.1).max(0.6); }
         ui.label(format!("{}%", (app.icon_scale * 100.0) as i32));
         if ui.button("+").on_hover_text("Perbesar").clicked() { app.icon_scale = (app.icon_scale + 0.1).min(2.4); }
+        ui.separator();
+        let sort_label = format!("Sort: {:?} {}", app.sort_key, match app.sort_order { SortOrder::Asc => "↑", SortOrder::Desc => "↓" });
+        ui.label(RichText::new(sort_label).color(Color32::from_rgb(160, 170, 185)));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let visible = app.visible_entries().len();
             ui.label(format!("{} / {} items", visible, app.entries.len()));
@@ -217,37 +213,53 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
     let row_h = 28.0 * app.icon_scale;
     let text = 12.5 * app.icon_scale;
     let pad = 10.0 * app.icon_scale;
-    let cols: Vec<(&str, f32)> = vec![
-        ("Name", 300.0 * app.icon_scale),
-        ("Size", 90.0 * app.icon_scale),
-        ("Type", 110.0 * app.icon_scale),
-        ("Permissions", 130.0 * app.icon_scale),
-        ("Modified", 170.0 * app.icon_scale),
-        ("Accessed", 170.0 * app.icon_scale),
-        ("Created", 170.0 * app.icon_scale),
-        ("Detailed Type", 220.0 * app.icon_scale),
-        ("Star", 60.0 * app.icon_scale),
-    ];
-    let total_w: f32 = cols.iter().map(|c| c.1).sum();
+    let names = ["Name", "Size", "Type", "Permissions", "Modified", "Accessed", "Created", "Detailed Type", "Star"];
+    let keys = [SortKey::Name, SortKey::Size, SortKey::Type, SortKey::Permissions, SortKey::Modified, SortKey::Accessed, SortKey::Created, SortKey::DetailedType, SortKey::Star];
+    let mins = [160.0_f32, 70.0, 80.0, 90.0, 130.0, 130.0, 130.0, 140.0, 50.0];
+    if app.col_widths.len() != names.len() { app.col_widths = vec![300.0, 90.0, 110.0, 130.0, 170.0, 170.0, 170.0, 220.0, 60.0]; }
+    let widths: Vec<f32> = app.col_widths.iter().enumerate().map(|(i,w)| (*w * app.icon_scale).max(mins[i]*app.icon_scale)).collect();
+    let total_w: f32 = widths.iter().sum();
     let header_bg = Color32::from_rgb(44, 48, 58);
     let grid = Color32::from_rgb(58, 63, 74);
     let stripe = Color32::from_rgb(36, 39, 47);
 
     ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
         ui.set_min_width(total_w);
-        // header
         let (hrect, _) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::hover());
         ui.painter().rect_filled(hrect, 4.0, header_bg);
         let mut x = hrect.left();
-        for (i, (name, w)) in cols.iter().enumerate() {
-            let cell = egui::Rect::from_min_size(egui::pos2(x, hrect.top()), egui::vec2(*w, row_h));
-            ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(text), Color32::from_rgb(210, 215, 225));
+        for i in 0..names.len() {
+            let w = widths[i];
+            let cell = egui::Rect::from_min_size(egui::pos2(x, hrect.top()), egui::vec2(w, row_h));
+            let sort_zone = egui::Rect::from_min_max(cell.left_top(), cell.right_bottom() - egui::vec2(6.0, 0.0));
+            let resp = ui.interact(sort_zone, ui.id().with(("hdr", i)), egui::Sense::click());
+            if resp.hovered() { ui.painter().rect_filled(cell, 0.0, Color32::from_rgb(52, 58, 70)); }
+            let active = app.sort_key == keys[i];
+            let label = if active { format!("{}{}", names[i], match app.sort_order { SortOrder::Asc => " ↑", SortOrder::Desc => " ↓" }) } else { names[i].to_string() };
+            let color = if active { Color32::from_rgb(140, 200, 255) } else { Color32::from_rgb(210, 215, 225) };
+            ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(text), color);
+            if resp.clicked() { app.toggle_sort(keys[i]); }
             x += w;
-            if i + 1 < cols.len() {
+            if i + 1 < names.len() {
                 ui.painter().line_segment([egui::pos2(x, hrect.top()+4.0), egui::pos2(x, hrect.bottom()-4.0)], egui::Stroke::new(1.0, grid));
             }
         }
         ui.painter().line_segment([hrect.left_bottom(), hrect.right_bottom()], egui::Stroke::new(1.0, grid));
+
+        // column resize handles
+        let mut rx = hrect.left();
+        for i in 0..names.len()-1 {
+            rx += widths[i];
+            let handle = egui::Rect::from_center_size(egui::pos2(rx, hrect.center().y), egui::vec2(8.0, row_h));
+            let resp = ui.interact(handle, ui.id().with(("colresize", i)), egui::Sense::drag());
+            if resp.hovered() || resp.dragged() {
+                ui.painter().line_segment([egui::pos2(rx, hrect.top()), egui::pos2(rx, hrect.bottom())], egui::Stroke::new(2.0, Color32::from_rgb(120, 170, 255)));
+                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if resp.dragged() {
+                app.col_widths[i] = (app.col_widths[i] + resp.drag_delta().x / app.icon_scale).max(mins[i]);
+            }
+        }
 
         for (row_idx, entry) in visible.iter().enumerate() {
             let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
@@ -259,12 +271,10 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 0.0, bg); }
 
             let mut x = rect.left();
-            let colw = |i: usize| cols[i].1;
-            // Name
+            let colw = |i: usize| widths[i];
             let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(0), row_h));
             let icon_pos = name_rect.left_top() + egui::vec2(pad, (row_h - 18.0*app.icon_scale)/2.0);
             let small = egui::Rect::from_min_size(icon_pos, egui::vec2(20.0*app.icon_scale, 18.0*app.icon_scale));
-            // draw small icon using painter scaled
             let pnt = ui.painter_at(small.expand(1.0));
             let c = icons::color(kind);
             let stroke = egui::Stroke::new(1.0, c);
@@ -299,23 +309,20 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
                 ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, clip_text(&val, max_chars), font, color);
                 x += w;
             }
-            // Star
             let star_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(8), row_h));
             let star = if entry.starred { "★" } else { "☆" };
             let star_color = if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::from_rgb(120, 125, 135) };
             ui.painter().text(star_rect.center(), egui::Align2::CENTER_CENTER, star, egui::FontId::proportional(text*1.1), star_color);
 
-            // grid lines
             let mut lx = rect.left();
-            for (i, (_, w)) in cols.iter().enumerate() {
-                lx += w;
-                if i + 1 < cols.len() {
+            for i in 0..names.len() {
+                lx += widths[i];
+                if i + 1 < names.len() {
                     ui.painter().line_segment([egui::pos2(lx, rect.top()), egui::pos2(lx, rect.bottom())], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,80)));
                 }
             }
             ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,70)));
 
-            // star click zone
             let star_resp = ui.interact(star_rect, ui.id().with(("star", &entry.path)), egui::Sense::click());
             if star_resp.clicked() {
                 if let Some(e) = app.entries.iter_mut().find(|e| e.path == entry.path) { e.starred = !e.starred; }

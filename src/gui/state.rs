@@ -29,7 +29,13 @@ pub struct FileEntry {
 pub enum SortKey {
     Name,
     Size,
+    Type,
+    Permissions,
     Modified,
+    Accessed,
+    Created,
+    DetailedType,
+    Star,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,6 +273,7 @@ pub struct FileManager {
     pub cached_apps: Option<Vec<AppEntry>>,
     pub view_mode: ViewMode,
     pub icon_scale: f32,
+    pub col_widths: Vec<f32>,
 }
 
 impl FileManager {
@@ -310,6 +317,7 @@ impl FileManager {
             cached_apps: None,
             view_mode: ViewMode::List,
             icon_scale: 1.0,
+            col_widths: vec![300.0, 90.0, 110.0, 130.0, 170.0, 170.0, 170.0, 220.0, 60.0],
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -434,15 +442,39 @@ impl FileManager {
             let ord = match key {
                 SortKey::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
                 SortKey::Size => a.size.cmp(&b.size),
+                SortKey::Type => Self::simple_type_label(a).cmp(Self::simple_type_label(b)),
+                SortKey::Permissions => a.mode.unwrap_or(0).cmp(&b.mode.unwrap_or(0)),
                 SortKey::Modified => a.modified.cmp(&b.modified),
+                SortKey::Accessed => a.accessed.cmp(&b.accessed),
+                SortKey::Created => a.created.cmp(&b.created),
+                SortKey::DetailedType => Self::detailed_type_label(a).to_lowercase().cmp(&Self::detailed_type_label(b).to_lowercase()),
+                SortKey::Star => a.starred.cmp(&b.starred),
             };
             let ord = ord.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            match order {
-                SortOrder::Asc => ord,
-                SortOrder::Desc => ord.reverse(),
-            }
+            match order { SortOrder::Asc => ord, SortOrder::Desc => ord.reverse() }
         });
         self.entries.sort_by_key(|e| !e.is_dir);
+    }
+
+    fn simple_type_label(e: &FileEntry) -> &'static str {
+        if e.is_symlink { "link" } else if e.is_dir { "folder" } else { "file" }
+    }
+
+    fn detailed_type_label(e: &FileEntry) -> String {
+        if e.is_symlink { return "Symbolic link".to_string(); }
+        if e.is_dir { return "Folder".to_string(); }
+        let ext = e.path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        if ext.is_empty() { "File".to_string() } else { ext }
+    }
+
+    pub fn toggle_sort(&mut self, key: SortKey) {
+        if self.sort_key == key {
+            self.sort_order = match self.sort_order { SortOrder::Asc => SortOrder::Desc, SortOrder::Desc => SortOrder::Asc };
+        } else {
+            self.sort_key = key;
+            self.sort_order = SortOrder::Asc;
+        }
+        self.sort_entries();
     }
 
     pub fn visible_entries(&self) -> Vec<&FileEntry> {
