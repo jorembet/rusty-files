@@ -6,6 +6,17 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+/// Format bytes ke satuan human-readable (binary, 1024 basis). Contoh: 1536 -> "1.50 KB".
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
+    if bytes < 1024 { return format!("{} B", bytes); }
+    let mut val = bytes as f64;
+    let mut idx = 0usize;
+    while val >= 1024.0 && idx < UNITS.len() - 1 { val /= 1024.0; idx += 1; }
+    let decimals = if val >= 100.0 { 0 } else if val >= 10.0 { 1 } else { 2 };
+    format!("{:.*} {}", decimals, val, UNITS[idx])
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub files: usize,
@@ -84,10 +95,10 @@ pub fn execute_to<W: Write>(command: &Command, out: &mut W) -> Result<()> {
                 .map_err(|e| RustyError::io("<stdout>", e))?;
             writeln!(out, "symlinks:    {}", stats.symlinks)
                 .map_err(|e| RustyError::io("<stdout>", e))?;
-            writeln!(out, "total bytes: {}", stats.total_bytes)
+            writeln!(out, "total size:  {} ({} bytes)", format_bytes(stats.total_bytes), stats.total_bytes)
                 .map_err(|e| RustyError::io("<stdout>", e))?;
             if let Some((largest, bytes)) = &stats.largest_file {
-                writeln!(out, "largest:     {} ({} bytes)", largest.display(), bytes)
+                writeln!(out, "largest:     {} ({} / {} bytes)", largest.display(), format_bytes(*bytes), bytes)
                     .map_err(|e| RustyError::io("<stdout>", e))?;
             }
             for (ext, count) in &stats.extensions {
