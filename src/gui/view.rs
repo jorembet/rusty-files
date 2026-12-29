@@ -582,42 +582,34 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
 }
 
 fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
-    let in_dialog = !matches!(app.dialog, Dialog::None);
-    if ctx.memory(|m| m.focused().is_some()) && !in_dialog {
-        return;
-    }
+    let in_dialog = !matches!(app.dialog, Dialog::None) || app.network_dialog.is_some() || app.rclone_crypt_dialog.is_some();
+    let wants_text = ctx.wants_keyboard_input();
     let mut actions = Vec::new();
     ctx.input(|i| {
         if i.key_pressed(egui::Key::Escape) {
             actions.push(KeyAction::Escape);
         }
         if !in_dialog {
-            if i.key_pressed(egui::Key::ArrowDown) {
-                actions.push(KeyAction::Down);
+            // navigation keys: avoid hijacking when typing in a text field
+            if !wants_text {
+                if i.key_pressed(egui::Key::ArrowDown) { actions.push(KeyAction::Down); }
+                if i.key_pressed(egui::Key::ArrowUp) { actions.push(KeyAction::Up); }
+                if i.key_pressed(egui::Key::Enter) { actions.push(KeyAction::Enter); }
+                if i.key_pressed(egui::Key::Backspace) { actions.push(KeyAction::Back); }
+                if i.key_pressed(egui::Key::Delete) { actions.push(KeyAction::Delete); }
+                if i.key_pressed(egui::Key::F2) { actions.push(KeyAction::Rename); }
             }
-            if i.key_pressed(egui::Key::ArrowUp) {
-                actions.push(KeyAction::Up);
-            }
-            if i.key_pressed(egui::Key::Enter) {
-                actions.push(KeyAction::Enter);
-            }
-            if i.key_pressed(egui::Key::Backspace) {
-                actions.push(KeyAction::Back);
-            }
-            if i.key_pressed(egui::Key::Delete) {
-                actions.push(KeyAction::Delete);
-            }
-            if i.key_pressed(egui::Key::F2) {
-                actions.push(KeyAction::Rename);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::C) {
-                actions.push(KeyAction::Copy);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::X) {
-                actions.push(KeyAction::Cut);
-            }
-            if i.modifiers.command && i.key_pressed(egui::Key::V) {
-                actions.push(KeyAction::Paste);
+            // command shortcuts: skip when typing in text fields to avoid breaking text edit
+            if !wants_text {
+                if i.modifiers.command && i.key_pressed(egui::Key::C) && !i.modifiers.shift { actions.push(KeyAction::Copy); }
+                if i.modifiers.command && i.key_pressed(egui::Key::X) { actions.push(KeyAction::Cut); }
+                if i.modifiers.command && i.key_pressed(egui::Key::V) { actions.push(KeyAction::Paste); }
+                if i.modifiers.command && i.key_pressed(egui::Key::A) { actions.push(KeyAction::SelectAll); }
+                if i.modifiers.command && i.key_pressed(egui::Key::L) { actions.push(KeyAction::EditPath); }
+                if i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::N) { actions.push(KeyAction::NewFolder); }
+                if i.modifiers.command && i.key_pressed(egui::Key::T) { actions.push(KeyAction::NewFile); }
+                if i.key_pressed(egui::Key::F5) || (i.modifiers.command && i.key_pressed(egui::Key::R)) { actions.push(KeyAction::Refresh); }
+                if i.modifiers.command && i.key_pressed(egui::Key::H) { actions.push(KeyAction::ToggleHidden); }
             }
         }
     });
@@ -668,9 +660,49 @@ fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
 
 fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
     let visible: Vec<FileEntry> = app.visible_entries().into_iter().cloned().collect();
+    let bg_rect = ui.available_rect_before_wrap();
+    let bg_resp = ui.interact(bg_rect, ui.id().with("table_bg_menu"), egui::Sense::click());
     match app.view_mode {
         ViewMode::List => render_list(app, ui, &visible),
         ViewMode::Grid => render_grid(app, ui, &visible),
+    }
+    bg_resp.context_menu(|ui| {
+        render_background_menu(app, ui);
+    });
+}
+
+fn render_background_menu(app: &mut FileManager, ui: &mut egui::Ui) {
+    if ui.button("📂 New Folder").clicked() { app.start_new_folder(); ui.close_menu(); }
+    if ui.button("📄 New File").clicked() { app.start_new_file(); ui.close_menu(); }
+    ui.menu_button("📄 New Document", |ui| {
+        let items = [
+            ("📄 Empty File", "empty"),
+            ("📊 LibreOffice Calc.ods", "calc"),
+            ("🎨 LibreOffice Draw.odg", "draw"),
+            ("📽 LibreOffice Impress.odp", "impress"),
+            ("📝 LibreOffice Writer.odt", "writer"),
+            ("📗 MS Excel.xlsx", "xlsx"),
+            ("📙 MS PowerPoint.pptx", "pptx"),
+            ("📘 MS Word.docx", "docx"),
+            ("📃 Text File.txt", "txt"),
+        ];
+        for (label, key) in items {
+            if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); }
+        }
+    });
+    ui.separator();
+    let can_paste = !matches!(app.clipboard, crate::gui::state::Clipboard::Empty);
+    ui.add_enabled_ui(can_paste, |ui| {
+        if ui.button("📌 Paste Files").clicked() { app.paste(); ui.close_menu(); }
+    });
+    ui.separator();
+    if ui.button("☑ Select All").clicked() { app.select_all(); ui.close_menu(); }
+    if ui.button("🔄 Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
+    if ui.button("💻 Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+    if ui.button("ℹ Properties").clicked() {
+        let p = app.current.clone();
+        app.dialog = crate::gui::state::Dialog::Properties { path: p };
+        ui.close_menu();
     }
 }
 

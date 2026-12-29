@@ -129,6 +129,12 @@ pub enum KeyAction {
     Cut,
     Paste,
     Escape,
+    SelectAll,
+    NewFolder,
+    NewFile,
+    Refresh,
+    ToggleHidden,
+    EditPath,
 }
 
 #[derive(Debug, Clone)]
@@ -1745,10 +1751,12 @@ impl FileManager {
     }
 
     pub fn handle_key_action(&mut self, action: KeyAction) {
-        if !matches!(self.dialog, Dialog::None) || self.network_dialog.is_some() {
+        if !matches!(self.dialog, Dialog::None) || self.network_dialog.is_some() || self.rclone_crypt_dialog.is_some() {
             if action == KeyAction::Escape {
                 self.dialog = Dialog::None;
                 self.network_dialog = None;
+                self.rclone_crypt_dialog = None;
+                self.editing_path = false;
             }
             return;
         }
@@ -1762,8 +1770,16 @@ impl FileManager {
             KeyAction::Copy => self.copy_selected(),
             KeyAction::Cut => self.cut_selected(),
             KeyAction::Paste => self.paste(),
+            KeyAction::SelectAll => self.select_all(),
+            KeyAction::NewFolder => self.start_new_folder(),
+            KeyAction::NewFile => self.start_new_file(),
+            KeyAction::Refresh => self.refresh(),
+            KeyAction::ToggleHidden => { self.show_hidden = !self.show_hidden; self.status = if self.show_hidden { "Showing hidden files".into() } else { "Hiding hidden files".into() }; }
+            KeyAction::EditPath => { self.editing_path = true; self.path_input = self.location_label(); }
             KeyAction::Escape => {
                 self.selected = None; self.selected_many.clear();
+                self.context_menu = None;
+                self.editing_path = false;
                 self.refresh_details();
             }
         }
