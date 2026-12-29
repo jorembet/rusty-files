@@ -496,6 +496,12 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
         if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
         if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
         ui.separator();
+        if ui.button("Add Bookmark").clicked() {
+            let target = if entry.is_dir { entry.path.clone() } else { app.current.clone() };
+            app.add_bookmark_path(target);
+            app.status = "Bookmark added".to_string();
+            ui.close_menu();
+        }
         if ui.button("Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
     });
 }
