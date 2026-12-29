@@ -32,9 +32,9 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     egui::TopBottomPanel::top("toolbar")
         .frame(
             egui::Frame::none()
-                .fill(Color32::from_rgb(28, 31, 38))
-                .inner_margin(egui::Margin::symmetric(10.0_f32, 8.0_f32))
-                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))),
+                .fill(Color32::from_rgb(32, 36, 44))
+                .inner_margin(egui::Margin::symmetric(12.0_f32, 10.0_f32))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(52, 58, 70))),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -224,12 +224,12 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
 
     egui::SidePanel::left("places")
         .resizable(true)
-        .default_width(220.0)
+        .default_width(236.0)
         .frame(
             egui::Frame::none()
-                .fill(Color32::from_rgb(32, 35, 43))
-                .inner_margin(egui::Margin::symmetric(10.0, 10.0))
-                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(50, 56, 68))),
+                .fill(Color32::from_rgb(27, 30, 37))
+                .inner_margin(egui::Margin::symmetric(12.0, 12.0))
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(46, 52, 64))),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
@@ -551,18 +551,24 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
             });
     }
 
-    egui::CentralPanel::default().show(ctx, |ui| {
-        render_sort_bar(app, ui);
-        ui.separator();
-        render_table(app, ui);
-    });
+    egui::CentralPanel::default()
+        .frame(egui::Frame::none().fill(Color32::from_rgb(22, 25, 31)).inner_margin(egui::Margin::same(12.0)))
+        .show(ctx, |ui| {
+            egui::Frame::none().fill(Color32::from_rgb(30, 34, 42)).rounding(egui::Rounding::same(12.0)).inner_margin(egui::Margin::same(10.0)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(48,54,66))).show(ui, |ui| {
+                render_sort_bar(app, ui);
+                ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(4.0);
+                render_table(app, ui);
+            });
+        });
 
     egui::TopBottomPanel::bottom("status")
         .frame(
             egui::Frame::none()
-                .fill(Color32::from_rgb(28, 31, 38))
-                .inner_margin(egui::Margin::symmetric(14.0_f32, 8.0_f32))
-                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))),
+                .fill(Color32::from_rgb(27, 30, 37))
+                .inner_margin(egui::Margin::symmetric(14.0_f32, 9.0_f32))
+                .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(46, 52, 64))),
         )
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
