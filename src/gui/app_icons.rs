@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 static GNOME_ICON_THEME: OnceLock<Option<String>> = OnceLock::new();
-static GNOME_ICON_THEME_CHAIN: OnceLock<Vec<String>> = OnceLock::new();
 
 fn gnome_icon_theme() -> Option<String> {
     GNOME_ICON_THEME.get_or_init(|| {

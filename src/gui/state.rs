@@ -1262,6 +1262,22 @@ impl FileManager {
         self.dialog = Dialog::Properties { path };
     }
 
+    pub fn send_to_bluetooth(&mut self) {
+        if self.is_remote() { self.set_error(RustyError::invalid("Send to Bluetooth is only supported for local files")); return; }
+        let paths = self.selected_paths();
+        if paths.is_empty() { self.status = "No file selected".to_string(); return; }
+        let cmds = ["bluetooth-sendto", "bluedevil-sendfile"];
+        for cmd in cmds {
+            let mut c = std::process::Command::new(cmd);
+            for p in &paths { c.arg(p); }
+            match c.spawn() {
+                Ok(_) => { self.status = format!("Sending {} item(s) via {}", paths.len(), cmd); return; }
+                Err(_) => continue,
+            }
+        }
+        self.set_error(RustyError::invalid("Bluetooth send tool not found (install gnome-bluetooth/bluedevil)"));
+    }
+
     pub fn select_all(&mut self) {
         let visible: Vec<PathBuf> = self.visible_entries().into_iter().map(|e| e.path.clone()).collect();
         self.selected_many.clear();
@@ -1396,6 +1412,39 @@ impl FileManager {
             value: String::new(),
             action: InputAction::NewFile,
         };
+    }
+
+    pub fn create_document(&mut self, template: &str) {
+        if self.is_remote() { self.set_error(RustyError::invalid("create document is only supported for local folders")); return; }
+        let (name, content): (&str, &[u8]) = match template {
+            "empty" => ("Empty File", b""),
+            "calc" => ("New Spreadsheet.ods", include_bytes!("../../assets/templates/new.ods")),
+            "draw" => ("New Drawing.odg", include_bytes!("../../assets/templates/new.odg")),
+            "impress" => ("New Presentation.odp", include_bytes!("../../assets/templates/new.odp")),
+            "writer" => ("New Document.odt", include_bytes!("../../assets/templates/new.odt")),
+            "xlsx" => ("New Spreadsheet.xlsx", include_bytes!("../../assets/templates/new.xlsx")),
+            "pptx" => ("New Presentation.pptx", include_bytes!("../../assets/templates/new.pptx")),
+            "docx" => ("New Document.docx", include_bytes!("../../assets/templates/new.docx")),
+            "txt" => ("New Text.txt", b""),
+            _ => return,
+        };
+        let mut path = self.current.join(name);
+        if path.exists() {
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("New File").to_string();
+            let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("").to_string();
+            for i in 2..1000 {
+                let cand = if ext.is_empty() { self.current.join(format!("{} {}", stem, i)) } else { self.current.join(format!("{} {}.{}", stem, i, ext)) };
+                if !cand.exists() { path = cand; break; }
+            }
+        }
+        match fs::write(&path, content).map_err(|e| RustyError::io(&path, e)) {
+            Ok(()) => {
+                self.invalidate_dir_cache();
+                self.status = format!("Created {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("document"));
+                let _ = self.load();
+            }
+            Err(e) => self.set_error(e),
+        }
     }
 
     pub fn submit_input(&mut self, value: String) {

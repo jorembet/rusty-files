@@ -75,6 +75,20 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                         }
                     }
                     ui.separator();
+                    ui.menu_button("📄  New Document", |ui| {
+                        for (label, key) in [
+                            ("📄  Empty File", "empty"),
+                            ("📊  LibreOffice Calc.ods (spreadsheet)", "calc"),
+                            ("🎨  LibreOffice Draw.odg (drawing/diagram)", "draw"),
+                            ("📽  LibreOffice Impress.odp (presentation)", "impress"),
+                            ("📝  LibreOffice Writer.odt (word processing)", "writer"),
+                            ("📗  MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
+                            ("📙  MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
+                            ("📘  MS Word.docx (Microsoft Word document)", "docx"),
+                            ("📃  Text File.txt (plain text file)", "txt"),
+                        ] { if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); } }
+                    });
+                    ui.separator();
                     if ui.button("Connect Network").clicked() { app.open_network_dialog(); ui.close_menu(); }
                     if app.is_remote() && ui.button("Disconnect").clicked() { app.disconnect_network(); ui.close_menu(); }
                     if app.is_remote() && ui.button("Download").clicked() { app.download_selected(); ui.close_menu(); }
@@ -545,10 +559,29 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
         ui.separator();
         if ui.button("Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
         if ui.button("Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
+        ui.menu_button("📤  Send to", |ui| {
+            if ui.button("󰂯  Bluetooth device").clicked() { app.send_to_bluetooth(); ui.close_menu(); }
+        });
         ui.separator();
         if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
         if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
         ui.separator();
+        ui.menu_button("📄  New Document", |ui| {
+            let items = [
+                ("📄  Empty File", "empty"),
+                ("📊  LibreOffice Calc.ods (spreadsheet)", "calc"),
+                ("🎨  LibreOffice Draw.odg (drawing/diagram)", "draw"),
+                ("📽  LibreOffice Impress.odp (presentation)", "impress"),
+                ("📝  LibreOffice Writer.odt (word processing)", "writer"),
+                ("📗  MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
+                ("📙  MS PowerPoint.pptx (Microsoft PowerPoint presentation)", "pptx"),
+                ("📘  MS Word.docx (Microsoft Word document)", "docx"),
+                ("📃  Text File.txt (plain text file)", "txt"),
+            ];
+            for (label, key) in items {
+                if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); }
+            }
+        });
         if ui.button("Add Bookmark").clicked() {
             let target = if entry.is_dir { entry.path.clone() } else { app.current.clone() };
             app.add_bookmark_path(target);
