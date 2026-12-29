@@ -64,11 +64,19 @@ pub enum InputAction {
 }
 
 #[derive(Debug, Clone)]
+pub struct DiskUsage {
+    pub total: u64,
+    pub used: u64,
+    pub free: u64,
+}
+
+#[derive(Debug, Clone)]
 pub enum Dialog {
     None,
     ConfirmDelete { paths: Vec<PathBuf> },
     Input { title: String, label: String, value: String, action: InputAction },
     Properties { path: PathBuf },
+    DeviceInfo { dev: DeviceEntry },
     PickFolder { title: String, value: String, move_mode: bool },
     OpenWith { path: PathBuf, mime: Option<String>, apps: Vec<AppEntry>, recommended: Vec<usize>, filter: String, selected: Option<usize> },
 }
@@ -147,12 +155,16 @@ pub struct SidebarPlace {
 
 #[derive(Debug, Clone)]
 pub struct DeviceEntry {
-    pub name: String,
-    pub device: String,
+    pub name: String,      // partition/label name
+    pub device: String,    // /dev/...
     pub mountpoint: Option<PathBuf>,
-    pub size: String,
+    pub size: String,      // lsblk size
     pub fstype: String,
     pub removable: bool,
+    pub fsver: String,
+    pub uuid: String,
+    pub model: String,
+    pub partlabel: String,
 }
 
 #[derive(Debug, Clone)]
@@ -452,7 +464,7 @@ pub struct MetaUpdate {
 impl FileManager {
     pub fn list_devices() -> Vec<DeviceEntry> {
         let out = std::process::Command::new("lsblk")
-            .args(["-Pno","NAME,PATH,SIZE,FSTYPE,MOUNTPOINT,RM,LABEL,TYPE,TRAN,HOTPLUG"])
+            .args(["-Pno","NAME,PATH,SIZE,FSTYPE,FSVER,MOUNTPOINT,RM,LABEL,UUID,PARTLABEL,TYPE,TRAN,HOTPLUG,MODEL"])
             .output();
         let Ok(out) = out else { return Vec::new(); };
         let text = String::from_utf8_lossy(&out.stdout);
@@ -465,24 +477,28 @@ impl FileManager {
             let path = get("PATH");
             let size = get("SIZE");
             let fstype = get("FSTYPE");
+            let fsver = get("FSVER");
             let mount = get("MOUNTPOINT");
             let rm = get("RM");
             let label = get("LABEL");
+            let uuid = get("UUID");
+            let partlabel = get("PARTLABEL");
             let typ = get("TYPE");
             let tran = get("TRAN");
             let hotplug = get("HOTPLUG");
+            let model = get("MODEL");
             if typ != "part" && typ != "disk" && typ != "loop" { continue; }
-            if fstype.is_empty() { continue; }
+            if fstype.is_empty() && mount.is_empty() { continue; }
             if typ == "loop" { continue; }
             if name == "nvme0n1p9" || name == "nvme0n1p6" { continue; }
             if hidden.iter().any(|h| h.eq_ignore_ascii_case(&label) || h.eq_ignore_ascii_case(&name)) { continue; }
             if fstype.eq_ignore_ascii_case("swap") { continue; }
             let removable = rm == "1" || hotplug == "1" || tran == "usb" || label.eq_ignore_ascii_case("EE65-D5WB");
             let mountpoint = if mount.is_empty() { None } else { Some(PathBuf::from(&mount)) };
-            let display = if !label.is_empty() { label.clone() } else if !mount.is_empty() {
+            let display = if !label.is_empty() { label.clone() } else if !partlabel.is_empty() { partlabel.clone() } else if !mount.is_empty() {
                 PathBuf::from(&mount).file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string()
             } else { name.clone() };
-            devs.push(DeviceEntry { name: display, device: path, mountpoint, size, fstype, removable });
+            devs.push(DeviceEntry { name: display, device: path, mountpoint, size, fstype, removable, fsver, uuid, model, partlabel });
         }
         devs.sort_by(|a,b| b.removable.cmp(&a.removable).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
         devs.dedup_by(|a,b| a.device == b.device);

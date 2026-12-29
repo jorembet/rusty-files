@@ -391,10 +391,11 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                         Color32::from_rgb(220, 225, 235),
                     );
                 }
+                let fs = if dev.fstype.is_empty() { "".to_string() } else { format!(" {}", dev.fstype) };
                 let label = if mounted {
-                    format!("{} ({})", dev.name, dev.size)
+                    format!("{} ({}{})", dev.name, dev.size, fs)
                 } else {
-                    format!("{} ({}, not mounted)", dev.name, dev.size)
+                    format!("{} ({}{}, not mounted)", dev.name, dev.size, fs)
                 };
                 let color = if mounted {
                     Color32::from_rgb(225, 228, 235)
@@ -418,9 +419,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 resp.context_menu(|ui| {
                     if mounted {
                         if ui.button("Open").clicked() {
-                            if let Some(mp) = dev.mountpoint.clone() {
-                                app.navigate(mp);
-                            }
+                            if let Some(mp) = dev.mountpoint.clone() { app.navigate(mp); }
                             ui.close_menu();
                         }
                         if ui.button("Unmount").clicked() {
@@ -432,6 +431,16 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                             app.mount_device(&dev);
                             ui.close_menu();
                         }
+                    }
+                    ui.separator();
+                    if ui.button("Properties / Disk Info").clicked() {
+                        app.dialog = crate::gui::state::Dialog::DeviceInfo { dev: dev.clone() };
+                        ui.close_menu();
+                    }
+                    if ui.button("Open in Disks").clicked() {
+                        let _ = std::process::Command::new("gnome-disks").arg("--block-device").arg(&dev.device).spawn()
+                            .or_else(|_| std::process::Command::new("gnome-disks").spawn());
+                        ui.close_menu();
                     }
                 });
             }
@@ -1787,27 +1796,81 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                     if let Ok(meta) = std::fs::symlink_metadata(&path) {
                         ui.label(format!(
                             "Type: {}",
-                            if meta.is_dir() {
-                                "Directory"
-                            } else if meta.file_type().is_symlink() {
-                                "Symlink"
-                            } else {
-                                "File"
-                            }
+                            if meta.is_dir() { "Directory" } else if meta.file_type().is_symlink() { "Symlink" } else { "File" }
                         ));
                         ui.label(format!("Size: {} ({} bytes)", crate::ops::format_bytes(meta.len()), meta.len()));
-                        if let Ok(m) = meta.modified() {
-                            ui.label(format!("Modified: {}", format_time(m)));
-                        }
+                        if let Ok(m) = meta.modified() { ui.label(format!("Modified: {}", format_time(m))); }
+                        if let Ok(a) = meta.accessed() { ui.label(format!("Accessed: {}", format_time(a))); }
+                        if let Ok(c) = meta.created() { ui.label(format!("Created: {}", format_time(c))); }
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt;
-                            ui.label(format!("Mode: {:o}", meta.permissions().mode() & 0o7777));
+                            let mode = meta.permissions().mode();
+                            ui.label(format!("Permissions: {:o} ({})", mode & 0o7777, unix_mode_string(mode)));
                         }
                     }
-                    if ui.button("Close").clicked() {
-                        app.dialog = Dialog::None;
+                    if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+                });
+        }
+        Dialog::DeviceInfo { dev } => {
+            egui::Window::new("Disk / Partition Info")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(520.0)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.label(RichText::new(&dev.name).strong().size(16.0));
+                    ui.separator();
+                    ui.label(format!("Partition / Name: {}", dev.name));
+                    ui.label(format!("Device: {}", dev.device));
+                    ui.label(format!("Type / Filesystem: {}{}", dev.fstype, if dev.fsver.is_empty(){ String::new() } else { format!(" ({})", dev.fsver) }));
+                    ui.label(format!("Size (reported): {}", dev.size));
+                    if !dev.partlabel.is_empty() { ui.label(format!("Partition label: {}", dev.partlabel)); }
+                    if !dev.model.is_empty() { ui.label(format!("Model: {}", dev.model)); }
+                    if !dev.uuid.is_empty() { ui.label(format!("UUID: {}", dev.uuid)); }
+                    let mp = dev.mountpoint.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(not mounted)".to_string());
+                    ui.label(format!("Mount point: {}", mp));
+                    ui.separator();
+                    if let Some(mp) = dev.mountpoint.as_ref() {
+                        ui.label(RichText::new("Capacity").strong());
+                        if let Some(usage) = disk_usage(mp) {
+                            ui.label(format!("Total: {}", crate::ops::format_bytes(usage.total)));
+                            ui.label(format!("Used:  {} ({:.1}%)", crate::ops::format_bytes(usage.used), usage.used as f64 * 100.0 / usage.total.max(1) as f64));
+                            ui.label(format!("Free:  {}", crate::ops::format_bytes(usage.free)));
+                            // simple bar
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(420.0), 14.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(60, 65, 75));
+                            let frac = (usage.used as f64 / usage.total.max(1) as f64).clamp(0.0, 1.0) as f32;
+                            let used_rect = egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + rect.width()*frac, rect.bottom()));
+                            ui.painter().rect_filled(used_rect, 4.0, Color32::from_rgb(90, 160, 255));
+                        } else {
+                            ui.label("Unable to read capacity (statvfs unavailable).");
+                        }
+                        ui.separator();
+                        if let Ok(meta) = std::fs::metadata(mp) {
+                            if let Ok(m) = meta.modified() { ui.label(format!("Modified: {}", format_time(m))); }
+                            if let Ok(a) = meta.accessed() { ui.label(format!("Accessed: {}", format_time(a))); }
+                            if let Ok(c) = meta.created() { ui.label(format!("Created: {}", format_time(c))); }
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                let mode = meta.permissions().mode();
+                                ui.label(format!("Permissions: {:o} ({})", mode & 0o7777, unix_mode_string(mode)));
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Open in Disks (gnome-disks)").clicked() {
+                            let _ = std::process::Command::new("gnome-disks").arg("--block-device").arg(&dev.device).spawn()
+                                .or_else(|_| std::process::Command::new("gnome-disks").spawn());
+                        }
+                    } else {
+                        ui.label(RichText::new("Mount the partition to see capacity/permissions/timestamps.").color(Color32::from_rgb(200,170,120)));
+                        if ui.button("Open in Disks (gnome-disks)").clicked() {
+                            let _ = std::process::Command::new("gnome-disks").spawn();
+                        }
                     }
+                    ui.add_space(6.0);
+                    if ui.button("Close").clicked() { app.dialog = Dialog::None; }
                 });
         }
         Dialog::PickFolder {
@@ -2225,6 +2288,31 @@ fn detailed_type(entry: &FileEntry, kind: icons::FileIconKind) -> String {
     } else {
         format!("{} (.{})", label, ext)
     }
+}
+
+fn unix_mode_string(mode: u32) -> String {
+    let mut s = String::with_capacity(9);
+    for (shift, chars) in [(6, ['r','w','x']), (3, ['r','w','x']), (0, ['r','w','x'])] {
+        let b = (mode >> shift) & 0o7;
+        s.push(if b & 4 != 0 { chars[0] } else { '-' });
+        s.push(if b & 2 != 0 { chars[1] } else { '-' });
+        s.push(if b & 1 != 0 { chars[2] } else { '-' });
+    }
+    s
+}
+
+fn disk_usage(mount: &std::path::Path) -> Option<crate::gui::state::DiskUsage> {
+    let out = std::process::Command::new("df").args(["-B1","-P"]).arg(mount).output().ok()?;
+    if !out.status.success() { return None; }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    // Filesystem 1B-blocks Used Available Capacity Mounted on
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 4 { return None; }
+    let total = parts[1].parse::<u64>().ok()?;
+    let used = parts[2].parse::<u64>().ok()?;
+    let free = parts[3].parse::<u64>().ok()?;
+    Some(crate::gui::state::DiskUsage { total, used, free })
 }
 
 fn format_time(time: SystemTime) -> String {
