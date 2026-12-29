@@ -143,17 +143,14 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                     ui.menu_button("📄 New Document", |ui| {
                         for (label, key) in [
                             ("📄 Empty File", "empty"),
-                            ("📊 LibreOffice Calc.ods (spreadsheet)", "calc"),
-                            ("🎨 LibreOffice Draw.odg (drawing/diagram)", "draw"),
-                            ("📽 LibreOffice Impress.odp (presentation)", "impress"),
-                            ("📝 LibreOffice Writer.odt (word processing)", "writer"),
-                            ("📗 MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
-                            (
-                                "📙 MS PowerPoint.pptx (Microsoft PowerPoint presentation)",
-                                "pptx",
-                            ),
-                            ("📘 MS Word.docx (Microsoft Word document)", "docx"),
-                            ("📃 Text File.txt (plain text file)", "txt"),
+                            ("📊 LibreOffice Calc.ods", "calc"),
+                            ("🎨 LibreOffice Draw.odg", "draw"),
+                            ("📽 LibreOffice Impress.odp", "impress"),
+                            ("📝 LibreOffice Writer.odt", "writer"),
+                            ("📗 MS Excel.xlsx", "xlsx"),
+                            ("📙 MS PowerPoint.pptx", "pptx"),
+                            ("📘 MS Word.docx", "docx"),
+                            ("📃 Text File.txt", "txt"),
                         ] {
                             if ui.button(label).clicked() {
                                 app.create_document(key);
@@ -1254,17 +1251,14 @@ fn handle_entry_interaction(
         ui.menu_button("📄 New Document", |ui| {
             let items = [
                 ("📄 Empty File", "empty"),
-                ("📊 LibreOffice Calc.ods (spreadsheet)", "calc"),
-                ("🎨 LibreOffice Draw.odg (drawing/diagram)", "draw"),
-                ("📽 LibreOffice Impress.odp (presentation)", "impress"),
-                ("📝 LibreOffice Writer.odt (word processing)", "writer"),
-                ("📗 MS Excel.xlsx (Microsoft Excel spreadsheet)", "xlsx"),
-                (
-                    "📙 MS PowerPoint.pptx (Microsoft PowerPoint presentation)",
-                    "pptx",
-                ),
-                ("📘 MS Word.docx (Microsoft Word document)", "docx"),
-                ("📃 Text File.txt (plain text file)", "txt"),
+                ("📊 LibreOffice Calc.ods", "calc"),
+                ("🎨 LibreOffice Draw.odg", "draw"),
+                ("📽 LibreOffice Impress.odp", "impress"),
+                ("📝 LibreOffice Writer.odt", "writer"),
+                ("📗 MS Excel.xlsx", "xlsx"),
+                ("📙 MS PowerPoint.pptx", "pptx"),
+                ("📘 MS Word.docx", "docx"),
+                ("📃 Text File.txt", "txt"),
             ];
             for (label, key) in items {
                 if ui.button(label).clicked() {
