@@ -9,24 +9,58 @@ use self::state::FileManager;
 use eframe::egui;
 use std::sync::Arc;
 
+fn gnome_prefers_dark() -> bool {
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+        .output()
+    {
+        if out.status.success() {
+            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            if v.contains("prefer-dark") { return true; }
+            if v.contains("prefer-light") || v.contains("default") { return false; }
+        }
+    }
+    if let Ok(out) = std::process::Command::new("gsettings")
+        .args(["get", "org.gnome.desktop.interface", "gtk-theme"])
+        .output()
+    {
+        if out.status.success() {
+            let v = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            if v.contains("dark") { return true; }
+        }
+    }
+    true
+}
+
 fn configure_style(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
     style.spacing.item_spacing = egui::vec2(8.0, 8.0);
     style.spacing.button_padding = egui::vec2(12.0, 6.0);
     style.spacing.window_margin = egui::Margin::same(12.0_f32);
-    style.visuals = egui::Visuals::dark();
+    let dark = gnome_prefers_dark();
+    style.visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
     style.visuals.window_rounding = egui::Rounding::same(10.0_f32);
     style.visuals.widgets.noninteractive.rounding = egui::Rounding::same(8.0_f32);
     style.visuals.widgets.inactive.rounding = egui::Rounding::same(8.0_f32);
     style.visuals.widgets.hovered.rounding = egui::Rounding::same(8.0_f32);
     style.visuals.widgets.active.rounding = egui::Rounding::same(8.0_f32);
-    style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(45, 49, 58);
-    style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(62, 78, 102);
-    style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(72, 120, 170);
-    style.visuals.selection.bg_fill = egui::Color32::from_rgb(72, 120, 170);
-    style.visuals.extreme_bg_color = egui::Color32::from_rgb(24, 27, 33);
-    style.visuals.panel_fill = egui::Color32::from_rgb(30, 33, 40);
-    style.visuals.window_fill = egui::Color32::from_rgb(34, 38, 46);
+    if dark {
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(45, 49, 58);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(62, 78, 102);
+        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(72, 120, 170);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(72, 120, 170);
+        style.visuals.extreme_bg_color = egui::Color32::from_rgb(24, 27, 33);
+        style.visuals.panel_fill = egui::Color32::from_rgb(30, 33, 40);
+        style.visuals.window_fill = egui::Color32::from_rgb(34, 38, 46);
+    } else {
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(242, 242, 244);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(225, 232, 242);
+        style.visuals.widgets.active.bg_fill = egui::Color32::from_rgb(53, 132, 228);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(53, 132, 228);
+        style.visuals.extreme_bg_color = egui::Color32::from_rgb(250, 250, 250);
+        style.visuals.panel_fill = egui::Color32::from_rgb(246, 246, 248);
+        style.visuals.window_fill = egui::Color32::from_rgb(250, 250, 250);
+    }
     ctx.set_style(style);
 }
 

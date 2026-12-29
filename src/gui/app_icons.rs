@@ -1,6 +1,37 @@
 use eframe::egui;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+static GNOME_ICON_THEME: OnceLock<Option<String>> = OnceLock::new();
+static GNOME_ICON_THEME_CHAIN: OnceLock<Vec<String>> = OnceLock::new();
+
+fn gnome_icon_theme() -> Option<String> {
+    GNOME_ICON_THEME.get_or_init(|| {
+        if let Ok(out) = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "icon-theme"])
+            .output()
+        {
+            if out.status.success() {
+                let v = String::from_utf8_lossy(&out.stdout).trim().trim_matches('\'').trim_matches('"').to_string();
+                if !v.is_empty() && v != "''" { return Some(v); }
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            for conf in [home.join(".config/gtk-4.0/settings.ini"), home.join(".config/gtk-3.0/settings.ini")] {
+                if let Ok(text) = std::fs::read_to_string(conf) {
+                    for line in text.lines() {
+                        if let Some(v) = line.trim().strip_prefix("gtk-icon-theme-name=") {
+                            let v = v.trim().trim_matches('"').trim_matches('\'');
+                            if !v.is_empty() { return Some(v.to_string()); }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }).clone()
+}
 
 #[derive(Default)]
 pub struct IconCache {
@@ -110,44 +141,52 @@ fn resolve_icon_path(name: &str) -> Option<PathBuf> {
         return Some(p);
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    let mut bases: Vec<PathBuf> = vec![
-        PathBuf::from("/usr/share/icons/hicolor"),
-        PathBuf::from("/usr/share/icons/Yaru"),
-        PathBuf::from("/usr/share/icons/Adwaita"),
-        PathBuf::from("/usr/share/icons"),
-        PathBuf::from("/usr/share/pixmaps"),
-    ];
-    if let Some(home) = &home {
-        bases.insert(0, home.join(".local/share/icons/hicolor"));
-        bases.insert(1, home.join(".local/share/icons"));
-        bases.push(home.join(".icons"));
+    let mut theme_roots: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| { if !theme_roots.iter().any(|x| x == &p) { theme_roots.push(p); } };
+
+    let mut themes = Vec::new();
+    if let Some(t) = gnome_icon_theme() { themes.push(t); }
+    for t in ["Yaru", "Adwaita", "hicolor"] { if !themes.iter().any(|x| x == t) { themes.push(t.to_string()); } }
+    for theme in themes {
+        if let Some(home) = &home {
+            push_unique(home.join(".local/share/icons").join(&theme));
+            push_unique(home.join(".icons").join(&theme));
+        }
+        push_unique(PathBuf::from("/usr/share/icons").join(&theme));
     }
-    let sizes = ["48x48", "64x64", "32x32", "scalable", "128x128", "256x256", "24x24", "22x22", "16x16"];
-    let exts = ["png", "svg"];
-    // themed dirs
-    for base in &bases {
+    if let Some(home) = &home { push_unique(home.join(".local/share/icons")); push_unique(home.join(".icons")); }
+    push_unique(PathBuf::from("/usr/share/pixmaps"));
+
+    let sizes = ["scalable", "48x48", "64x64", "32x32", "128x128", "256x256", "24x24", "22x22", "16x16"];
+    let cats = ["places", "apps", "mimetypes", "devices", "actions", "status", "emblems", "categories"];
+    let exts = ["svg", "png"];
+
+    for base in &theme_roots {
+        if !base.exists() { continue; }
         for size in sizes {
-            for ext in exts {
-                let candidate = base.join(size).join("apps").join(format!("{}.{}", name, ext));
-                if candidate.exists() { return Some(candidate); }
-                let candidate = base.join(size).join("categories").join(format!("{}.{}", name, ext));
-                if candidate.exists() { return Some(candidate); }
-                let candidate = base.join(size).join("mimetypes").join(format!("{}.{}", name, ext));
-                if candidate.exists() { return Some(candidate); }
-                let candidate = base.join(size).join("actions").join(format!("{}.{}", name, ext));
-                if candidate.exists() { return Some(candidate); }
+            for cat in cats {
+                for ext in exts {
+                    let candidate = base.join(size).join(cat).join(format!("{}.{}", name, ext));
+                    if candidate.exists() { return Some(candidate); }
+                }
             }
         }
-    }
-    // pixmaps / direct
-    for base in &bases {
+        // direct in theme root
         for ext in exts {
             let candidate = base.join(format!("{}.{}", name, ext));
             if candidate.exists() { return Some(candidate); }
         }
+        // scalable without explicit size folder variants
+        for cat in cats {
+            for ext in exts {
+                let candidate = base.join("scalable").join(cat).join(format!("{}.{}", name, ext));
+                if candidate.exists() { return Some(candidate); }
+            }
+        }
     }
-    // fallback: search limited depth
-    for base in &bases {
+
+    // pixmaps / generic
+    for base in &theme_roots {
         if !base.exists() { continue; }
         for ext in exts {
             let pat = format!("{}.{}", name, ext);
