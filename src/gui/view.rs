@@ -123,10 +123,20 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
                 let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
                 if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
-                let icon = if dev.removable { "💽" } else { "🗄" };
-                let label = if mounted { format!("{}  {}  ({})", icon, dev.name, dev.size) } else { format!("{}  {}  ({}, not mounted)", icon, dev.name, dev.size) };
+                let icon_name = if dev.removable { "drive-removable-media-usb" } else { "drive-harddisk" };
+                let icon_rect = egui::Rect::from_min_size(rect.left_top() + egui::vec2(8.0, 6.0), egui::vec2(18.0, 18.0));
+                let mut drew = false;
+                if let Some(tex) = app.icon_cache.get(ui.ctx(), icon_name).or_else(|| app.icon_cache.get(ui.ctx(), if dev.removable { "media-flash" } else { "drive-harddisk-system" })) {
+                    ui.painter().image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0,0.0), egui::pos2(1.0,1.0)), Color32::WHITE);
+                    drew = true;
+                }
+                if !drew {
+                    let fallback = if dev.removable { "⏏" } else { "🗄" };
+                    ui.painter().text(icon_rect.center(), Align2::CENTER_CENTER, fallback, egui::FontId::proportional(14.0), Color32::from_rgb(220,225,235));
+                }
+                let label = if mounted { format!("{} ({})", dev.name, dev.size) } else { format!("{} ({}, not mounted)", dev.name, dev.size) };
                 let color = if mounted { Color32::from_rgb(225,228,235) } else { Color32::from_rgb(170,175,185) };
-                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), color);
+                ui.painter().text(rect.left_center() + egui::vec2(34.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), color);
                 if resp.clicked() {
                     if let Some(mp) = dev.mountpoint.clone() { app.navigate(mp); }
                     else { app.mount_device(&dev); }
