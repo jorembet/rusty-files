@@ -33,8 +33,8 @@ impl IconCache {
 
     pub fn get_thumbnail(&mut self, ctx: &egui::Context, path: &Path, name: &str) -> Option<egui::TextureHandle> {
         let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let is_image = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"ico");
-        if !is_image { return None; }
+        let supported = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"ico"|"psd");
+        if !supported { return None; }
         let key = format!("thumb:{}", path.display());
         if let Some(v) = self.textures.get(&key) { return v.clone(); }
         let tex = load_thumbnail(path).map(|(rgba, w, h)| {

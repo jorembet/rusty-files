@@ -107,6 +107,44 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
             ui.separator();
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                ui.label(RichText::new("Devices").size(14.0).strong().color(Color32::from_rgb(210,215,225)));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("⟳").on_hover_text("Refresh devices").clicked() { app.status = "Devices refreshed".to_string(); }
+                });
+            });
+            ui.add_space(4.0);
+            let devices = crate::gui::state::FileManager::list_devices();
+            if devices.is_empty() {
+                ui.label(RichText::new("No devices found").color(Color32::from_rgb(140,145,155)));
+            }
+            for dev in devices {
+                let mounted = dev.mountpoint.is_some();
+                let selected = dev.mountpoint.as_ref().map(|p| p == &app.current).unwrap_or(false);
+                let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.0), egui::Sense::click());
+                let bg = if selected { Color32::from_rgb(55, 85, 125) } else if resp.hovered() { Color32::from_rgb(48, 54, 66) } else { Color32::TRANSPARENT };
+                if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 6.0, bg); }
+                let icon = if dev.removable { "💽" } else { "🗄" };
+                let label = if mounted { format!("{}  {}  ({})", icon, dev.name, dev.size) } else { format!("{}  {}  ({}, not mounted)", icon, dev.name, dev.size) };
+                let color = if mounted { Color32::from_rgb(225,228,235) } else { Color32::from_rgb(170,175,185) };
+                ui.painter().text(rect.left_center() + egui::vec2(10.0,0.0), Align2::LEFT_CENTER, label, egui::FontId::proportional(12.5), color);
+                if resp.clicked() {
+                    if let Some(mp) = dev.mountpoint.clone() { app.navigate(mp); }
+                    else { app.mount_device(&dev); }
+                }
+                resp.context_menu(|ui| {
+                    if mounted {
+                        if ui.button("Open").clicked() { if let Some(mp)=dev.mountpoint.clone(){ app.navigate(mp);} ui.close_menu(); }
+                        if ui.button("Unmount").clicked() { app.unmount_device(&dev); ui.close_menu(); }
+                    } else {
+                        if ui.button("Mount").clicked() { app.mount_device(&dev); ui.close_menu(); }
+                    }
+                });
+            }
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
                 ui.label(RichText::new("Network").size(14.0).strong().color(Color32::from_rgb(210,215,225)));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button("Connect").clicked() { app.open_network_dialog(); }

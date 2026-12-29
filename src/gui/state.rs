@@ -109,6 +109,16 @@ pub struct SidebarPlace {
 }
 
 #[derive(Debug, Clone)]
+pub struct DeviceEntry {
+    pub name: String,
+    pub device: String,
+    pub mountpoint: Option<PathBuf>,
+    pub size: String,
+    pub fstype: String,
+    pub removable: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct SavedConnection {
     pub name: String,
     pub protocol: Protocol,
@@ -151,6 +161,33 @@ impl Default for NetworkDialogState {
     }
 }
 
+
+fn parse_lsblk_pairs(line: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let mut rest = line.trim();
+    while !rest.is_empty() {
+        let Some(eq) = rest.find('=') else { break; };
+        let key = rest[..eq].trim().to_string();
+        rest = &rest[eq+1..];
+        if let Some(stripped) = rest.strip_prefix('"') {
+            let mut val = String::new();
+            let mut chars = stripped.chars();
+            let mut consumed = 0usize;
+            while let Some(c) = chars.next() {
+                consumed += c.len_utf8();
+                if c == '"' { break; }
+                val.push(c);
+            }
+            map.insert(key, val);
+            rest = stripped[consumed..].trim_start();
+        } else {
+            let mut end = rest.find(' ').unwrap_or(rest.len());
+            map.insert(key, rest[..end].to_string());
+            rest = rest[end..].trim_start();
+        }
+    }
+    map
+}
 fn config_dir() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
     Some(PathBuf::from(home).join(".config").join("rusty-files"))
@@ -315,6 +352,82 @@ pub struct FileManager {
 }
 
 impl FileManager {
+    pub fn list_devices() -> Vec<DeviceEntry> {
+        let out = std::process::Command::new("lsblk")
+            .args(["-Pno","NAME,PATH,SIZE,FSTYPE,MOUNTPOINT,RM,LABEL,TYPE,TRAN,HOTPLUG"])
+            .output();
+        let Ok(out) = out else { return Vec::new(); };
+        let text = String::from_utf8_lossy(&out.stdout);
+        let mut devs = Vec::new();
+        for line in text.lines() {
+            let m = parse_lsblk_pairs(line);
+            let get = |k: &str| m.get(k).cloned().unwrap_or_default();
+            let name = get("NAME");
+            let path = get("PATH");
+            let size = get("SIZE");
+            let fstype = get("FSTYPE");
+            let mount = get("MOUNTPOINT");
+            let rm = get("RM");
+            let label = get("LABEL");
+            let typ = get("TYPE");
+            let tran = get("TRAN");
+            let hotplug = get("HOTPLUG");
+            if typ != "part" && typ != "disk" && typ != "loop" { continue; }
+            if fstype.is_empty() { continue; }
+            if typ == "loop" { continue; }
+            let removable = rm == "1" || hotplug == "1" || tran == "usb";
+            let mountpoint = if mount.is_empty() { None } else { Some(PathBuf::from(&mount)) };
+            let display = if !label.is_empty() { label } else if !mount.is_empty() {
+                PathBuf::from(&mount).file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string()
+            } else { name.clone() };
+            devs.push(DeviceEntry { name: display, device: path, mountpoint, size, fstype, removable });
+        }
+        devs.sort_by(|a,b| b.removable.cmp(&a.removable).then(a.name.to_lowercase().cmp(&b.name.to_lowercase())));
+        devs.dedup_by(|a,b| a.device == b.device);
+        devs
+    }
+
+    pub fn mount_device(&mut self, dev: &DeviceEntry) {
+        let res = std::process::Command::new("udisksctl").args(["mount","-b",&dev.device]).output();
+        match res {
+            Ok(out) if out.status.success() => {
+                let msg = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                self.status = if msg.is_empty() { format!("Mounted {}", dev.device) } else { msg };
+                if let Some(mp) = Self::detect_mountpoint(&dev.device) { self.navigate(mp); }
+                else { let _ = self.load(); }
+            }
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                // fallback: gio mount
+                let res2 = std::process::Command::new("gio").args(["mount","-d",&dev.device]).output();
+                match res2 {
+                    Ok(o2) if o2.status.success() => { self.status = format!("Mounted {}", dev.device); if let Some(mp)=Self::detect_mountpoint(&dev.device){ self.navigate(mp);} else { let _=self.load(); } }
+                    _ => self.set_error(RustyError::invalid(if err.is_empty() { format!("failed to mount {}", dev.device) } else { err })),
+                }
+            }
+            Err(e) => self.set_error(RustyError::io(&dev.device, e)),
+        }
+    }
+
+    pub fn unmount_device(&mut self, dev: &DeviceEntry) {
+        let res = std::process::Command::new("udisksctl").args(["unmount","-b",&dev.device]).output();
+        match res {
+            Ok(out) if out.status.success() => { self.status = format!("Unmounted {}", dev.device); let _ = self.load(); }
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                self.set_error(RustyError::invalid(if err.is_empty(){ format!("failed to unmount {}", dev.device)} else {err}));
+            }
+            Err(e) => self.set_error(RustyError::io(&dev.device, e)),
+        }
+    }
+
+    fn detect_mountpoint(device: &str) -> Option<PathBuf> {
+        let out = std::process::Command::new("lsblk").args(["-rno","MOUNTPOINT", device]).output().ok()?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text.lines().next()?.trim();
+        if line.is_empty() { None } else { Some(PathBuf::from(line)) }
+    }
+
     pub fn sidebar_places(&self) -> Vec<SidebarPlace> {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
         let mut places = vec![
@@ -735,6 +848,7 @@ impl FileManager {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let is_image = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"ico"|"tif"|"tiff"|"svg");
+        let is_psd = ext == "psd";
         let is_audio = matches!(ext.as_str(), "mp3"|"flac"|"wav"|"ogg"|"aac"|"m4a"|"opus"|"wma");
         let is_video = matches!(ext.as_str(), "mp4"|"mkv"|"avi"|"mov"|"webm"|"m4v"|"wmv"|"flv");
         let is_pdf = ext == "pdf";
@@ -745,7 +859,7 @@ impl FileManager {
             let is_dir = self.entries.iter().any(|e| e.path == path && e.is_dir);
             if is_dir { return; }
             let size = self.entries.iter().find(|e| e.path == path).map(|e| e.size).unwrap_or(0);
-            if is_image || is_audio || is_video || is_pdf || is_html {
+            if is_image || is_audio || is_video || is_pdf || is_html || is_psd {
                 let limit = if is_video { 40 * 1024 * 1024 } else { 20 * 1024 * 1024 };
                 if size > limit { self.preview = PreviewContent::TooLarge; self.details_preview = Some("<file too large for preview>".to_string()); return; }
                 let Some(net) = &mut self.network else { return; };
@@ -756,7 +870,14 @@ impl FileManager {
                     if std::fs::write(&local, &data).is_ok() {
                         if is_image { self.preview = PreviewContent::Image { path: local }; }
                         else if is_audio || is_video { self.preview = PreviewContent::Media { kind: if is_audio { "Audio".to_string() } else { "Video".to_string() }, path: local, name }; }
-                        else if is_pdf { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: local, name }; }
+                        else if is_pdf { 
+                            if let Some(png) = Self::render_pdf_preview(&local) { self.preview = PreviewContent::Image { path: png }; }
+                            else { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: local, name }; }
+                        }
+                        else if is_psd {
+                            if let Some(png) = Self::render_psd_preview(&local) { self.preview = PreviewContent::Image { path: png }; }
+                            else { self.preview = PreviewContent::Document { kind: "PSD".to_string(), path: local, name }; }
+                        }
                         else { self.preview = PreviewContent::Document { kind: "HTML".to_string(), path: local, name }; }
                     }
                 }
@@ -780,8 +901,21 @@ impl FileManager {
         if is_image { self.preview = PreviewContent::Image { path: path.clone() }; return; }
         if is_audio { self.preview = PreviewContent::Media { kind: "Audio".to_string(), path: path.clone(), name: name.clone() }; return; }
         if is_video { self.preview = PreviewContent::Media { kind: "Video".to_string(), path: path.clone(), name: name.clone() }; return; }
-        if is_pdf { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: path.clone(), name: name.clone() }; return; }
-        if is_html { self.preview = PreviewContent::Document { kind: "HTML".to_string(), path: path.clone(), name }; return; }
+        if is_pdf {
+            if let Some(png) = Self::render_pdf_preview(&path) { self.preview = PreviewContent::Image { path: png }; }
+            else { self.preview = PreviewContent::Document { kind: "PDF".to_string(), path: path.clone(), name: name.clone() }; }
+            return;
+        }
+        if is_psd {
+            if let Some(png) = Self::render_psd_preview(&path) { self.preview = PreviewContent::Image { path: png }; }
+            else { self.preview = PreviewContent::Document { kind: "PSD".to_string(), path: path.clone(), name: name.clone() }; }
+            return;
+        }
+        if is_html {
+            self.preview = PreviewContent::Document { kind: "HTML".to_string(), path: path.clone(), name: name.clone() };
+            if let Ok(text) = fs::read_to_string(&path) { self.details_preview = Some(text.chars().take(12000).collect()); }
+            return;
+        }
         if meta.len() > PREVIEW_LIMIT as u64 { self.preview = PreviewContent::TooLarge; self.details_preview = Some("<file too large for preview>".to_string()); return; }
         if let Ok(mut file) = File::open(&path) {
             let mut buf = Vec::new();
@@ -792,6 +926,38 @@ impl FileManager {
                 }
             }
         }
+    }
+
+    fn render_pdf_preview(path: &Path) -> Option<PathBuf> {
+        let tmp = std::env::temp_dir().join("rusty-files-preview");
+        let _ = fs::create_dir_all(&tmp);
+        let base = tmp.join(format!("pdf-{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("preview").replace(['/', '\\', ' '], "_")));
+        let out = base.with_extension("png");
+        if out.exists() { return Some(out); }
+        // try pdftoppm
+        let status = std::process::Command::new("pdftoppm")
+            .args(["-png", "-singlefile", "-f", "1", "-l", "1"]).arg(path).arg(&base)
+            .status().ok()?;
+        if status.success() && out.exists() { return Some(out); }
+        // try magick/convert
+        let out2 = tmp.join(format!("pdf2-{}.png", std::process::id()));
+        for cmd in ["magick", "convert"] {
+            let ok = std::process::Command::new(cmd).args(["-density", "120"]).arg(format!("{}[0]", path.display())).args(["-quality", "90"]).arg(&out2).status().ok().map(|s| s.success()).unwrap_or(false);
+            if ok && out2.exists() { return Some(out2); }
+        }
+        None
+    }
+
+    fn render_psd_preview(path: &Path) -> Option<PathBuf> {
+        let tmp = std::env::temp_dir().join("rusty-files-preview");
+        let _ = fs::create_dir_all(&tmp);
+        let out = tmp.join(format!("psd-{}.png", path.file_name().and_then(|n| n.to_str()).unwrap_or("preview").replace(['/', '\\', ' '], "_")));
+        if out.exists() { return Some(out); }
+        for cmd in ["magick", "convert"] {
+            let ok = std::process::Command::new(cmd).arg(format!("{}[0]", path.display())).arg(&out).status().ok().map(|s| s.success()).unwrap_or(false);
+            if ok && out.exists() { return Some(out); }
+        }
+        None
     }
 
     pub fn hash_selected(&mut self) {
