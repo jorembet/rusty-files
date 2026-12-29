@@ -73,6 +73,27 @@ pub enum Dialog {
     OpenWith { path: PathBuf, mime: Option<String>, apps: Vec<AppEntry>, recommended: Vec<usize>, filter: String, selected: Option<usize> },
 }
 
+#[derive(Debug, Clone)]
+pub struct RcloneCryptDialog {
+    pub password: String,
+    pub salt: String,
+    pub remote_name: String,
+    pub remote_path: String,
+    pub status: String,
+}
+
+impl Default for RcloneCryptDialog {
+    fn default() -> Self {
+        Self {
+            password: String::new(),
+            salt: String::new(),
+            remote_name: "teldrive-crypt".to_string(),
+            remote_path: "teldrive:mnt-data-enc".to_string(),
+            status: String::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub enum Clipboard {
     #[default]
@@ -389,6 +410,7 @@ pub struct FileManager {
     pub preview: PreviewContent,
     pub network: Option<NetworkSession>,
     pub network_dialog: Option<NetworkDialogState>,
+    pub rclone_crypt_dialog: Option<RcloneCryptDialog>,
     pub context_menu: Option<PathBuf>,
     pub icon_cache: IconCache,
     pub cached_apps: Option<Vec<AppEntry>>,
@@ -571,6 +593,7 @@ impl FileManager {
             preview: PreviewContent::None,
             network: None,
             network_dialog: None,
+            rclone_crypt_dialog: None,
             context_menu: None,
             icon_cache: IconCache::default(),
             cached_apps: None,
@@ -1264,6 +1287,10 @@ impl FileManager {
         self.dialog = Dialog::Properties { path };
     }
 
+    pub fn open_rclone_crypt_dialog(&mut self) {
+        self.rclone_crypt_dialog = Some(RcloneCryptDialog::default());
+    }
+
     pub fn send_to_bluetooth(&mut self) {
         if self.is_remote() { self.set_error(RustyError::invalid("Send to Bluetooth is only supported for local files")); return; }
         let paths = self.selected_paths();
@@ -1472,6 +1499,52 @@ impl FileManager {
                 let _ = self.load();
             }
             Err(e) => self.set_error(e),
+        }
+    }
+
+    pub fn create_rclone_crypt_remote(&mut self, mut d: RcloneCryptDialog) {
+        let pass = d.password.trim().to_string();
+        let salt = d.salt.trim().to_string();
+        let name = d.remote_name.trim().to_string();
+        let path = d.remote_path.trim().to_string();
+        if pass.len() < 6 { d.status = "Password minimal 6 karakter.".to_string(); self.rclone_crypt_dialog = Some(d); return; }
+        if salt.is_empty() { d.status = "Salt wajib diisi.".to_string(); self.rclone_crypt_dialog = Some(d); return; }
+        if salt == pass { d.status = "Salt wajib berbeda dari password.".to_string(); self.rclone_crypt_dialog = Some(d); return; }
+        if name.is_empty() || path.is_empty() { d.status = "Nama remote dan path tujuan wajib diisi.".to_string(); self.rclone_crypt_dialog = Some(d); return; }
+
+        let obscure = |secret: &str| -> std::result::Result<String, RustyError> {
+            let out = std::process::Command::new("rclone").args(["obscure", secret]).output()
+                .map_err(|e| RustyError::io(PathBuf::from("rclone"), e))?;
+            if !out.status.success() {
+                return Err(RustyError::invalid(String::from_utf8_lossy(&out.stderr).trim().to_string()));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+        };
+        let pass_ob = match obscure(&pass) { Ok(v)=>v, Err(e)=>{ d.status = e.to_string(); self.rclone_crypt_dialog = Some(d); return; } };
+        let salt_ob = match obscure(&salt) { Ok(v)=>v, Err(e)=>{ d.status = e.to_string(); self.rclone_crypt_dialog = Some(d); return; } };
+
+        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+        let conf_dir = home.join(".config").join("rclone");
+        let conf_path = conf_dir.join("rclone.conf");
+        if let Err(e) = fs::create_dir_all(&conf_dir).map_err(|e| RustyError::io(&conf_dir, e)) { d.status = e.to_string(); self.rclone_crypt_dialog = Some(d); return; }
+        let mut conf = fs::read_to_string(&conf_path).unwrap_or_default();
+        let header = format!("[{}]", name);
+        if conf.lines().any(|l| l.trim() == header) {
+            d.status = format!("Remote '{}' sudah ada di rclone.conf.", name);
+            self.rclone_crypt_dialog = Some(d);
+            return;
+        }
+        let mut block = String::new();
+        if !conf.is_empty() && !conf.ends_with('\n') { block.push('\n'); }
+        block.push_str(&format!("\n[{}]\n", name));
+        block.push_str("type = crypt\n");
+        block.push_str(&format!("remote = {}\n", path));
+        block.push_str(&format!("password = {}\n", pass_ob));
+        block.push_str(&format!("password2 = {}\n", salt_ob));
+        conf.push_str(&block);
+        match fs::write(&conf_path, conf).map_err(|e| RustyError::io(&conf_path, e)) {
+            Ok(()) => { self.status = format!("Remote '{}' dibuat di {}", name, conf_path.display()); self.rclone_crypt_dialog = None; }
+            Err(e) => { d.status = e.to_string(); self.rclone_crypt_dialog = Some(d); }
         }
     }
 

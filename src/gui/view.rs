@@ -267,6 +267,7 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
 
     render_dialog(app, ctx);
     render_network_dialog(app, ctx);
+    render_rclone_crypt_dialog(app, ctx);
 }
 
 fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
@@ -561,8 +562,7 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
         ui.separator();
         if ui.button("🗑  Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
         if ui.button("🗜  Compress").clicked() { app.compress_selected(); ui.close_menu(); }
-        if ui.button("🔐  Encode File (Base64)").clicked() { app.start_encrypt(false); ui.close_menu(); }
-        if ui.button("🔓  Decode File (Base64)").clicked() { app.start_encrypt(true); ui.close_menu(); }
+        if ui.button("🔐  Setup Enkripsi (rclone crypt)...").clicked() { app.open_rclone_crypt_dialog(); ui.close_menu(); }
         if ui.button("🛡  Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
         ui.separator();
         if ui.button("💻  Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
@@ -947,6 +947,35 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
             }
         }
     }
+}
+
+fn render_rclone_crypt_dialog(app: &mut FileManager, ctx: &egui::Context) {
+    let Some(mut d) = app.rclone_crypt_dialog.clone() else { return; };
+    let mut close = false;
+    let mut create = false;
+    egui::Window::new("Setup Enkripsi (rclone crypt)")
+        .collapsible(false)
+        .resizable(true)
+        .default_width(560.0)
+        .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+        .show(ctx, |ui| {
+            ui.label("Buat remote rclone type=crypt (password & salt di-obscure ke ~/.config/rclone/rclone.conf).");
+            ui.label(RichText::new("⚠️ Simpan password & salt. Jika hilang, data tidak bisa dipulihkan.").color(Color32::from_rgb(255, 190, 120)));
+            ui.separator();
+            ui.horizontal(|ui| { ui.label("Password (min 6):"); ui.add(egui::TextEdit::singleline(&mut d.password).password(true).desired_width(320.0)); });
+            ui.horizontal(|ui| { ui.label("Salt (beda dari password):"); ui.add(egui::TextEdit::singleline(&mut d.salt).password(true).desired_width(320.0)); });
+            ui.horizontal(|ui| { ui.label("Nama remote crypt:"); ui.text_edit_singleline(&mut d.remote_name); });
+            ui.horizontal(|ui| { ui.label("Path tujuan terenkripsi:"); ui.text_edit_singleline(&mut d.remote_path); });
+            ui.separator();
+            ui.label(RichText::new("Remote sumber (mis. 'teldrive:') harus sudah ada di rclone.conf.").small());
+            if !d.status.is_empty() { ui.colored_label(Color32::from_rgb(255, 190, 120), &d.status); }
+            ui.horizontal(|ui| {
+                if ui.button("Buat Remote Terenkripsi").clicked() { create = true; }
+                if ui.button("Batal").clicked() { close = true; }
+            });
+        });
+    if close { app.rclone_crypt_dialog = None; return; }
+    if create { app.create_rclone_crypt_remote(d); } else { app.rclone_crypt_dialog = Some(d); }
 }
 
 fn render_network_dialog(app: &mut FileManager, ctx: &egui::Context) {
