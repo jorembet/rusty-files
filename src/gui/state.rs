@@ -50,6 +50,14 @@ pub enum Dialog {
         value: String,
         action: InputAction,
     },
+    Properties {
+        path: PathBuf,
+    },
+    PickFolder {
+        title: String,
+        value: String,
+        move_mode: bool,
+    },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -252,6 +260,7 @@ pub struct FileManager {
     pub details_preview: Option<String>,
     pub network: Option<NetworkSession>,
     pub network_dialog: Option<NetworkDialogState>,
+    pub context_menu: Option<PathBuf>,
 }
 
 impl FileManager {
@@ -278,6 +287,7 @@ impl FileManager {
             details_preview: None,
             network: None,
             network_dialog: None,
+            context_menu: None,
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -700,6 +710,87 @@ impl FileManager {
         self.dialog = Dialog::ConfirmDelete { paths };
     }
 
+    pub fn open_with_dialog(&mut self) {
+        let Some(path) = self.selected.clone() else { return; };
+        let target = path.to_string_lossy().into_owned();
+        self.dialog = Dialog::Input {
+            title: "Open With".to_string(),
+            label: "Command (file path will be appended)".to_string(),
+            value: String::new(),
+            action: InputAction::NewFile, // placeholder unused
+        };
+        // repurpose: store command in value and mark by title handled in submit_open_with
+        let _ = target;
+    }
+
+    pub fn start_open_with(&mut self) {
+        if self.selected.is_none() { return; }
+        self.dialog = Dialog::Input { title: "Open With".to_string(), label: "Command (file appended)".to_string(), value: "xdg-open".to_string(), action: InputAction::NewFolder };
+    }
+
+    pub fn show_properties(&mut self) {
+        let Some(path) = self.selected.clone() else { return; };
+        self.dialog = Dialog::Properties { path };
+    }
+
+    pub fn select_all(&mut self) {
+        let visible: Vec<PathBuf> = self.visible_entries().into_iter().map(|e| e.path.clone()).collect();
+        if let Some(last) = visible.last() { self.selected = Some(last.clone()); self.refresh_details(); }
+        self.status = format!("{} item(s) visible", visible.len());
+    }
+
+    pub fn open_terminal_here(&mut self) {
+        let dir = if self.is_remote() { self.local_current.clone() } else if self.current.is_dir() { self.current.clone() } else { self.current.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| PathBuf::from(".")) };
+        let res = std::process::Command::new("x-terminal-emulator").current_dir(&dir).spawn()
+            .or_else(|_| std::process::Command::new("gnome-terminal").arg("--working-directory").arg(&dir).spawn())
+            .or_else(|_| std::process::Command::new("kgx").arg("--working-directory").arg(&dir).spawn())
+            .or_else(|_| std::process::Command::new("xfce4-terminal").arg("--working-directory").arg(&dir).spawn());
+        match res { Ok(_) => self.status = format!("Terminal opened in {}", dir.display()), Err(e) => self.set_error(RustyError::io(&dir, e)) }
+    }
+
+    pub fn open_westerm(&mut self) {
+        let dir = if self.is_remote() { self.local_current.clone() } else { self.current.clone() };
+        let res = std::process::Command::new("westerm").current_dir(&dir).spawn()
+            .or_else(|_| std::process::Command::new("wezterm").arg("start").arg("--cwd").arg(&dir).spawn());
+        match res { Ok(_) => self.status = format!("Westerm opened in {}", dir.display()), Err(e) => self.set_error(RustyError::io(&dir, e)) }
+    }
+
+    pub fn open_as_admin(&mut self) {
+        let Some(path) = self.selected.clone().or_else(|| Some(self.current.clone())) else { return; };
+        let p = path.to_string_lossy().to_string();
+        let res = std::process::Command::new("pkexec").arg("xdg-open").arg(&p).spawn()
+            .or_else(|_| std::process::Command::new("sudo").arg("-A").arg("xdg-open").arg(&p).spawn());
+        match res { Ok(_) => self.status = "Opened as administrator".to_string(), Err(e) => self.set_error(RustyError::io(&path, e)) }
+    }
+
+    pub fn compress_selected(&mut self) {
+        let Some(path) = self.selected.clone() else { return; };
+        if self.is_remote() { self.set_error(RustyError::invalid("compress not available for remote items yet")); return; }
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".to_string());
+        let out = path.with_file_name(format!("{}.zip", name));
+        let res = std::process::Command::new("zip").arg("-r").arg(&out).arg(&name).current_dir(path.parent().unwrap_or(Path::new("."))).status();
+        match res {
+            Ok(s) if s.success() => { self.status = format!("Created {}", out.display()); let _ = self.load(); }
+            Ok(s) => self.set_error(RustyError::invalid(format!("zip failed with status {}", s))),
+            Err(e) => self.set_error(RustyError::io(&out, e)),
+        }
+    }
+
+    pub fn start_move_to(&mut self) {
+        self.dialog = Dialog::PickFolder { title: "Move To".to_string(), value: self.local_current.to_string_lossy().into_owned(), move_mode: true };
+    }
+    pub fn start_copy_to(&mut self) {
+        self.dialog = Dialog::PickFolder { title: "Copy To".to_string(), value: self.local_current.to_string_lossy().into_owned(), move_mode: false };
+    }
+
+    pub fn submit_pick_folder(&mut self, dest: String, move_mode: bool) {
+        let Some(src) = self.selected.clone() else { self.dialog = Dialog::None; return; };
+        let dest = PathBuf::from(dest.trim());
+        let result = if move_mode { crate::move_path(&src, &dest, false) } else { crate::copy_path(&src, &dest, true, false) };
+        self.dialog = Dialog::None;
+        match result { Ok(()) => { self.status = "Done".to_string(); let _ = self.load(); } Err(e) => self.set_error(e) }
+    }
+
     pub fn confirm_delete(&mut self, recursive: bool) {
         let Dialog::ConfirmDelete { paths } = self.dialog.clone() else {
             return;
@@ -775,6 +866,20 @@ impl FileManager {
     }
 
     pub fn submit_input(&mut self, value: String) {
+        if matches!(&self.dialog, Dialog::Input { title, .. } if title == "Open With") {
+            let Some(path) = self.selected.clone() else { self.dialog = Dialog::None; return; };
+            let cmd = value.trim().to_string();
+            if cmd.is_empty() { self.dialog = Dialog::None; return; }
+            let mut parts = cmd.split_whitespace();
+            let prog = parts.next().unwrap_or("");
+            let args: Vec<String> = parts.map(|s| s.to_string()).collect();
+            let mut command = std::process::Command::new(prog);
+            for a in args { command.arg(a); }
+            command.arg(&path);
+            match command.spawn() { Ok(_) => self.status = format!("Opened with {}", prog), Err(e) => self.set_error(RustyError::io(&path, e)) }
+            self.dialog = Dialog::None;
+            return;
+        }
         let action = match &self.dialog {
             Dialog::Input { action, .. } => action.clone(),
             _ => return,

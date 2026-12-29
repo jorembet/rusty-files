@@ -243,6 +243,27 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
                     app.selected = Some(entry.path.clone());
                     app.open_selected();
                 }
+                response.context_menu(|ui| {
+                    app.selected = Some(entry.path.clone());
+                    app.refresh_details();
+                    if ui.button("Open").clicked() { app.open_selected(); ui.close_menu(); }
+                    if ui.button("Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
+                    ui.separator();
+                    if ui.button("Rename").clicked() { app.start_rename(); ui.close_menu(); }
+                    if ui.button("Cut").clicked() { app.cut_selected(); ui.close_menu(); }
+                    if ui.button("Copy").clicked() { app.copy_selected(); ui.close_menu(); }
+                    if ui.button("Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
+                    if ui.button("Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
+                    ui.separator();
+                    if ui.button("Compress").clicked() { app.compress_selected(); ui.close_menu(); }
+                    if ui.button("Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
+                    ui.separator();
+                    if ui.button("Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+                    if ui.button("Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
+                    ui.separator();
+                    if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
+                    if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
+                });
             }
         });
 }
@@ -370,15 +391,40 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                             ..
                         } = app.dialog.clone()
                         {
-                            app.dialog = Dialog::Input {
-                                title,
-                                label,
-                                value,
-                                action,
-                            };
+                            app.dialog = Dialog::Input { title, label, value, action };
                         }
                     }
                 });
+        }
+        Dialog::Properties { path } => {
+            egui::Window::new("Properties").collapsible(false).resizable(true).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                ui.label(RichText::new(path.display().to_string()).monospace());
+                if let Ok(meta) = std::fs::symlink_metadata(&path) {
+                    ui.label(format!("Type: {}", if meta.is_dir() { "Directory" } else if meta.file_type().is_symlink() { "Symlink" } else { "File" }));
+                    ui.label(format!("Size: {} bytes", meta.len()));
+                    if let Ok(m) = meta.modified() { ui.label(format!("Modified: {}", format_time(m))); }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        ui.label(format!("Mode: {:o}", meta.permissions().mode() & 0o7777));
+                    }
+                }
+                if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+            });
+        }
+        Dialog::PickFolder { title, mut value, move_mode } => {
+            egui::Window::new(title.clone()).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                ui.label("Destination folder:");
+                ui.text_edit_singleline(&mut value);
+                ui.horizontal(|ui| {
+                    if ui.button("OK").clicked() { app.submit_pick_folder(value.clone(), move_mode); }
+                    if ui.button("Cancel").clicked() { app.dialog = Dialog::None; }
+                });
+                if !matches!(app.dialog, Dialog::None) && !matches!(app.dialog, Dialog::PickFolder{..}) { return; }
+                if let Dialog::PickFolder { title, .. } = app.dialog.clone() {
+                    app.dialog = Dialog::PickFolder { title, value, move_mode };
+                }
+            });
         }
     }
 }
