@@ -59,6 +59,8 @@ pub enum InputAction {
     NewFolder,
     NewFile,
     Rename(PathBuf),
+    MultiRename,
+    EncryptFile { decrypt: bool },
 }
 
 #[derive(Debug, Clone)]
@@ -1396,6 +1398,32 @@ impl FileManager {
         };
     }
 
+    pub fn start_multi_rename(&mut self) {
+        if self.is_remote() { self.set_error(RustyError::invalid("multi rename is only supported for local folders")); return; }
+        let n = self.selected_paths().into_iter().filter(|p| p.exists()).count();
+        if n < 2 { self.set_error(RustyError::invalid("select 2+ files for multi rename")); return; }
+        self.dialog = Dialog::Input {
+            title: "Multi Rename".to_string(),
+            label: "Pattern: {n}=number {name}=name {ext}=ext".to_string(),
+            value: "{name}_{n}".to_string(),
+            action: InputAction::MultiRename,
+        };
+    }
+
+    pub fn start_encrypt(&mut self, decrypt: bool) {
+        if self.is_remote() { self.set_error(RustyError::invalid("encrypt/decrypt is only supported for local files")); return; }
+        let Some(path) = self.selected.clone() else { self.status = "No file selected".to_string(); return; };
+        if path.is_dir() { self.set_error(RustyError::invalid("select a file to encrypt/decrypt")); return; }
+        let base = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+        let value = if decrypt { base.trim_end_matches(".b64").to_string() } else { format!("{}.b64", base) };
+        self.dialog = Dialog::Input {
+            title: if decrypt { "Decode File (Base64)".to_string() } else { "Encode File (Base64)".to_string() },
+            label: "Output file name".to_string(),
+            value,
+            action: InputAction::EncryptFile { decrypt },
+        };
+    }
+
     pub fn start_new_folder(&mut self) {
         self.dialog = Dialog::Input {
             title: "New Folder".to_string(),
@@ -1476,7 +1504,7 @@ impl FileManager {
             self.set_error(RustyError::invalid("invalid name"));
             return;
         }
-        let result = match action {
+        let result: std::result::Result<(), RustyError> = match action {
             InputAction::NewFolder => fs::create_dir(self.current.join(name))
                 .map_err(|e| RustyError::io(self.current.join(name), e)),
             InputAction::NewFile => fs::File::create(self.current.join(name))
@@ -1490,10 +1518,44 @@ impl FileManager {
                     fs::rename(&path, &dest).map_err(|e| RustyError::io(&path, e))
                 }
             }
+            InputAction::MultiRename => {
+                let mut paths = self.selected_paths();
+                paths.sort();
+                let mut n: usize = 1;
+                for p in paths {
+                    if !p.exists() { continue; }
+                    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+                    let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+                    let mut new_name = value.trim().replace("{n}", &n.to_string()).replace("{name}", stem).replace("{ext}", ext);
+                    if !ext.is_empty() && !value.contains('.') && !value.contains("{ext}") && !new_name.ends_with(&format!(".{}", ext)) {
+                        new_name = format!("{}.{}", new_name, ext);
+                    }
+                    let dest = p.with_file_name(&new_name);
+                    if dest != p {
+                        if dest.exists() { return self.set_error(RustyError::AlreadyExists(dest)); }
+                        if let Err(e) = fs::rename(&p, &dest).map_err(|e| RustyError::io(&p, e)) { return self.set_error(e); }
+                    }
+                    n += 1;
+                }
+                Ok(())
+            }
+            InputAction::EncryptFile { decrypt } => {
+                let Some(src) = self.selected.clone() else { self.set_error(RustyError::invalid("no file selected")); return; };
+                let bytes = match fs::read(&src).map_err(|e| RustyError::io(&src, e)) { Ok(b)=>b, Err(e)=>{ self.set_error(e); return; } };
+                let out: Vec<u8> = if decrypt {
+                    match b64_decode(&bytes) { Some(v)=>v, None=>{ self.set_error(RustyError::invalid("invalid base64 content")); return; } }
+                } else {
+                    b64_encode(&bytes).into_bytes()
+                };
+                let target = self.current.join(name);
+                if target.exists() { return self.set_error(RustyError::AlreadyExists(target)); }
+                fs::write(&target, out).map_err(|e| RustyError::io(&target, e))
+            }
         };
         self.dialog = Dialog::None;
         match result {
             Ok(()) => {
+                self.invalidate_dir_cache();
                 self.status = "Done".to_string();
                 if let Err(e) = self.load() {
                     self.set_error(e);
@@ -1741,6 +1803,40 @@ impl FileManager {
             self.set_error(e);
         }
     }
+}
+
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((data.len() + 2) / 3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(T[((b0 >> 2) & 63) as usize] as char);
+        out.push(T[(((b0 & 3) << 4) | ((b1 >> 4) & 15)) as usize] as char);
+        out.push(if chunk.len() > 1 { T[(((b1 & 15) << 2) | ((b2 >> 6) & 3)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(b2 & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode(data: &[u8]) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b { b'A'..=b'Z' => Some(b-b'A'), b'a'..=b'z' => Some(b-b'a'+26), b'0'..=b'9' => Some(b-b'0'+52), b'+' => Some(62), b'/' => Some(63), b'=' => None, _ => None }
+    }
+    let bytes: Vec<u8> = data.iter().copied().filter(|b| !b" \n\r\t".contains(b)).collect();
+    if bytes.is_empty() { return Some(Vec::new()); }
+    let mut out = Vec::with_capacity(bytes.len()*3/4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let c0 = *bytes.get(i)?; let c1 = *bytes.get(i+1)?; let c2 = *bytes.get(i+2).unwrap_or(&b'='); let c3 = *bytes.get(i+3).unwrap_or(&b'=');
+        let v0 = val(c0)?; let v1 = val(c1)?;
+        out.push((v0<<2) | (v1>>4));
+        if c2 != b'=' { let v2 = val(c2)?; out.push((v1<<4) | (v2>>2)); } else { break; }
+        if c3 != b'=' { let v3 = val(c3)?; out.push(((val(c2)?)<<6) | v3); } else { break; }
+        i += 4;
+    }
+    Some(out)
 }
 
 fn is_unsafe_root(path: &Path) -> bool {

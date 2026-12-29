@@ -544,27 +544,35 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
     }
     response.context_menu(|ui| {
         if !app.selected_many.contains(&entry.path) { app.select_single(entry.path.clone()); }
-        if ui.button("Open").clicked() { app.open_selected(); ui.close_menu(); }
-        if ui.button("Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
+        if ui.button("📂  Open").clicked() { app.open_selected(); ui.close_menu(); }
+        if ui.button("📦  Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
         ui.separator();
-        if ui.button("Rename").clicked() { app.start_rename(); ui.close_menu(); }
-        if ui.button("Cut").clicked() { app.cut_selected(); ui.close_menu(); }
-        if ui.button("Copy").clicked() { app.copy_selected(); ui.close_menu(); }
-        if ui.button("Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
-        if ui.button("Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
+        if ui.button("✏️  Rename").clicked() { app.start_rename(); ui.close_menu(); }
+        if ui.button("🧾  Multi Rename").clicked() { app.start_multi_rename(); ui.close_menu(); }
+        if ui.button("✂️  Cut").clicked() { app.cut_selected(); ui.close_menu(); }
+        if ui.button("📋  Copy").clicked() { app.copy_selected(); ui.close_menu(); }
+        ui.menu_button("📑  Copy Path", |ui| {
+            if ui.button("📍  Copy Full Path").clicked() { ui.ctx().copy_text(entry.path.to_string_lossy().to_string()); app.status = "Path copied".to_string(); ui.close_menu(); }
+            if ui.button("📁  Copy Parent Path").clicked() { let p = entry.path.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_default(); ui.ctx().copy_text(p); app.status = "Parent path copied".to_string(); ui.close_menu(); }
+            if ui.button("🔤  Copy File Name").clicked() { ui.ctx().copy_text(entry.name.clone()); app.status = "Name copied".to_string(); ui.close_menu(); }
+        });
+        if ui.button("📥  Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
+        if ui.button("📤  Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
         ui.separator();
-        if ui.button("Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
-        if ui.button("Compress").clicked() { app.compress_selected(); ui.close_menu(); }
-        if ui.button("Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
+        if ui.button("🗑  Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
+        if ui.button("🗜  Compress").clicked() { app.compress_selected(); ui.close_menu(); }
+        if ui.button("🔐  Encode File (Base64)").clicked() { app.start_encrypt(false); ui.close_menu(); }
+        if ui.button("🔓  Decode File (Base64)").clicked() { app.start_encrypt(true); ui.close_menu(); }
+        if ui.button("🛡  Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
         ui.separator();
-        if ui.button("Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
-        if ui.button("Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
-        ui.menu_button("📤  Send to", |ui| {
-            if ui.button("󰂯  Bluetooth device").clicked() { app.send_to_bluetooth(); ui.close_menu(); }
+        if ui.button("💻  Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+        if ui.button("⌨️  Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
+        ui.menu_button("📨  Send to", |ui| {
+            if ui.button("🔵  Bluetooth device").clicked() { app.send_to_bluetooth(); ui.close_menu(); }
         });
         ui.separator();
-        if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
-        if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
+        if ui.button("ℹ️  Properties").clicked() { app.show_properties(); ui.close_menu(); }
+        if ui.button("☑️  Select All").clicked() { app.select_all(); ui.close_menu(); }
         ui.separator();
         ui.menu_button("📄  New Document", |ui| {
             let items = [
@@ -582,13 +590,13 @@ fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &Fi
                 if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); }
             }
         });
-        if ui.button("Add Bookmark").clicked() {
+        if ui.button("⭐  Add Bookmark").clicked() {
             let target = if entry.is_dir { entry.path.clone() } else { app.current.clone() };
             app.add_bookmark_path(target);
             app.status = "Bookmark added".to_string();
             ui.close_menu();
         }
-        if ui.button("Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
+        if ui.button("🔄  Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
     });
 }
 
