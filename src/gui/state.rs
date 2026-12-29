@@ -80,6 +80,8 @@ pub struct RcloneCryptDialog {
     pub remote_name: String,
     pub remote_path: String,
     pub status: String,
+    pub mode_encrypt: bool,
+    pub output: String,
 }
 
 impl Default for RcloneCryptDialog {
@@ -90,6 +92,8 @@ impl Default for RcloneCryptDialog {
             remote_name: "teldrive-crypt".to_string(),
             remote_path: "teldrive:mnt-data-enc".to_string(),
             status: String::new(),
+            mode_encrypt: true,
+            output: String::new(),
         }
     }
 }
@@ -1288,7 +1292,15 @@ impl FileManager {
     }
 
     pub fn open_rclone_crypt_dialog(&mut self) {
-        self.rclone_crypt_dialog = Some(RcloneCryptDialog::default());
+        let mut d = RcloneCryptDialog::default();
+        if let Some(sel) = self.selected.clone() {
+            d.output = self.current.join(sel.file_name().unwrap_or_default()).to_string_lossy().into_owned();
+            if d.output.ends_with(".b64") { d.output.truncate(d.output.len()-4); }
+            d.remote_path = sel.to_string_lossy().into_owned();
+        } else {
+            d.output = self.current.to_string_lossy().into_owned();
+        }
+        self.rclone_crypt_dialog = Some(d);
     }
 
     pub fn send_to_bluetooth(&mut self) {
@@ -1545,6 +1557,31 @@ impl FileManager {
         match fs::write(&conf_path, conf).map_err(|e| RustyError::io(&conf_path, e)) {
             Ok(()) => { self.status = format!("Remote '{}' dibuat di {}", name, conf_path.display()); self.rclone_crypt_dialog = None; }
             Err(e) => { d.status = e.to_string(); self.rclone_crypt_dialog = Some(d); }
+        }
+    }
+
+    pub fn run_rclone_crypt_transfer(&mut self, mut d: RcloneCryptDialog, encrypt: bool) {
+        let name = d.remote_name.trim().to_string();
+        let src = d.remote_path.trim().to_string();
+        let out = d.output.trim().to_string();
+        if name.is_empty() || src.is_empty() || out.is_empty() {
+            d.status = "Nama remote, sumber, dan tujuan wajib diisi.".to_string(); self.rclone_crypt_dialog = Some(d); return;
+        }
+        // encrypt: copy local/plain -> crypt remote (encrypted at backend)
+        // decrypt: copy crypt remote -> local/plain
+        let (from, to) = if encrypt {
+            (src.clone(), format!("{}:{}", name, out.trim_start_matches('/')))
+        } else {
+            (format!("{}:{}", name, src.trim_start_matches('/')), out.clone())
+        };
+        let prog = "rclone".to_string();
+        let args = vec!["copy".to_string(), from.clone(), to.clone(), "-P".to_string()];
+        match std::process::Command::new(&prog).args(&args).spawn() {
+            Ok(_) => {
+                self.status = if encrypt { format!("Encrypt/copy started: {} -> {}", from, to) } else { format!("Decrypt/copy started: {} -> {}", from, to) };
+                self.rclone_crypt_dialog = None;
+            }
+            Err(e) => { d.status = format!("gagal menjalankan rclone: {}", e); self.rclone_crypt_dialog = Some(d); }
         }
     }
 

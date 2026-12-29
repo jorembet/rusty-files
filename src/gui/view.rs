@@ -953,29 +953,39 @@ fn render_rclone_crypt_dialog(app: &mut FileManager, ctx: &egui::Context) {
     let Some(mut d) = app.rclone_crypt_dialog.clone() else { return; };
     let mut close = false;
     let mut create = false;
-    egui::Window::new("Setup Enkripsi (rclone crypt)")
+    let mut run = false;
+    egui::Window::new("Setup Enkripsi / Dekripsi (rclone crypt)")
         .collapsible(false)
         .resizable(true)
-        .default_width(560.0)
+        .default_width(640.0)
         .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
-            ui.label("Buat remote rclone type=crypt (password & salt di-obscure ke ~/.config/rclone/rclone.conf).");
-            ui.label(RichText::new("⚠️ Simpan password & salt. Jika hilang, data tidak bisa dipulihkan.").color(Color32::from_rgb(255, 190, 120)));
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut d.mode_encrypt, true, "🔐 Encrypt / Buat Remote");
+                ui.selectable_value(&mut d.mode_encrypt, false, "🔓 Decrypt (copy dari crypt)");
+            });
+            ui.separator();
+            ui.label("Password & salt disimpan ter-obscure di ~/.config/rclone/rclone.conf (bukan plain text).");
+            ui.label(RichText::new("⚠️ Simpan password & salt. Jika hilang, data terenkripsi tidak bisa dipulihkan.").color(Color32::from_rgb(255, 190, 120)));
             ui.separator();
             ui.horizontal(|ui| { ui.label("Password (min 6):"); ui.add(egui::TextEdit::singleline(&mut d.password).password(true).desired_width(320.0)); });
             ui.horizontal(|ui| { ui.label("Salt (beda dari password):"); ui.add(egui::TextEdit::singleline(&mut d.salt).password(true).desired_width(320.0)); });
             ui.horizontal(|ui| { ui.label("Nama remote crypt:"); ui.text_edit_singleline(&mut d.remote_name); });
-            ui.horizontal(|ui| { ui.label("Path tujuan terenkripsi:"); ui.text_edit_singleline(&mut d.remote_path); });
+            ui.horizontal(|ui| { ui.label(if d.mode_encrypt { "Path tujuan terenkripsi (remote sumber):" } else { "Path/file di dalam remote crypt:" }); ui.text_edit_singleline(&mut d.remote_path); });
+            ui.horizontal(|ui| { ui.label(if d.mode_encrypt { "Sumber lokal -> tujuan (di remote crypt):" } else { "Tujuan lokal (hasil decrypt):" }); ui.text_edit_singleline(&mut d.output); });
             ui.separator();
-            ui.label(RichText::new("Remote sumber (mis. 'teldrive:') harus sudah ada di rclone.conf.").small());
+            ui.label(RichText::new("Encrypt: copy file lokal ke remote crypt (terenkripsi). Decrypt: copy dari remote crypt ke lokal (terdekripsi).").small());
             if !d.status.is_empty() { ui.colored_label(Color32::from_rgb(255, 190, 120), &d.status); }
             ui.horizontal(|ui| {
                 if ui.button("Buat Remote Terenkripsi").clicked() { create = true; }
+                if ui.button(if d.mode_encrypt { "Encrypt (Copy ke Crypt)" } else { "Decrypt (Copy ke Lokal)" }).clicked() { run = true; }
                 if ui.button("Batal").clicked() { close = true; }
             });
         });
     if close { app.rclone_crypt_dialog = None; return; }
-    if create { app.create_rclone_crypt_remote(d); } else { app.rclone_crypt_dialog = Some(d); }
+    if create { app.create_rclone_crypt_remote(d); }
+    else if run { let encrypt = d.mode_encrypt; app.run_rclone_crypt_transfer(d, encrypt); }
+    else { app.rclone_crypt_dialog = Some(d); }
 }
 
 fn render_network_dialog(app: &mut FileManager, ctx: &egui::Context) {
