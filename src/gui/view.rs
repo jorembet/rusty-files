@@ -1813,64 +1813,89 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 });
         }
         Dialog::DeviceInfo { dev } => {
-            egui::Window::new("Disk / Partition Info")
+            egui::Window::new("Properties")
                 .collapsible(false)
                 .resizable(true)
                 .default_width(520.0)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label(RichText::new(&dev.name).strong().size(16.0));
+                    let icon_name = if dev.removable { "drive-removable-media-usb" } else { "drive-harddisk-system" };
+                    ui.horizontal(|ui| {
+                        if let Some(tex) = app.icon_cache.get(ui.ctx(), icon_name) {
+                            ui.image((tex.id(), egui::vec2(48.0, 48.0)));
+                        }
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&dev.name).strong().size(18.0));
+                            ui.label(RichText::new(&dev.device).monospace().color(Color32::from_rgb(170,175,185)));
+                        });
+                    });
+                    ui.add_space(8.0);
                     ui.separator();
-                    ui.label(format!("Partition / Name: {}", dev.name));
-                    ui.label(format!("Device: {}", dev.device));
-                    ui.label(format!("Type / Filesystem: {}{}", dev.fstype, if dev.fsver.is_empty(){ String::new() } else { format!(" ({})", dev.fsver) }));
-                    ui.label(format!("Size (reported): {}", dev.size));
-                    if !dev.partlabel.is_empty() { ui.label(format!("Partition label: {}", dev.partlabel)); }
-                    if !dev.model.is_empty() { ui.label(format!("Model: {}", dev.model)); }
-                    if !dev.uuid.is_empty() { ui.label(format!("UUID: {}", dev.uuid)); }
-                    let mp = dev.mountpoint.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "(not mounted)".to_string());
-                    ui.label(format!("Mount point: {}", mp));
-                    ui.separator();
+
+                    // usage (GNOME-like)
                     if let Some(mp) = dev.mountpoint.as_ref() {
-                        ui.label(RichText::new("Capacity").strong());
                         if let Some(usage) = disk_usage(mp) {
-                            ui.label(format!("Total: {}", crate::ops::format_bytes(usage.total)));
-                            ui.label(format!("Used:  {} ({:.1}%)", crate::ops::format_bytes(usage.used), usage.used as f64 * 100.0 / usage.total.max(1) as f64));
-                            ui.label(format!("Free:  {}", crate::ops::format_bytes(usage.free)));
-                            // simple bar
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(420.0), 14.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 4.0, Color32::from_rgb(60, 65, 75));
+                            let used_s = crate::ops::format_bytes(usage.used);
+                            let total_s = crate::ops::format_bytes(usage.total);
+                            let free_s = crate::ops::format_bytes(usage.free);
+                            ui.add_space(4.0);
+                            ui.label(RichText::new(format!("{} used of {}", used_s, total_s)).strong());
+                            ui.label(RichText::new(format!("{} free", free_s)).color(Color32::from_rgb(170,175,185)));
+                            ui.add_space(6.0);
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(460.0), 18.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, 6.0, Color32::from_rgb(70, 74, 84));
                             let frac = (usage.used as f64 / usage.total.max(1) as f64).clamp(0.0, 1.0) as f32;
                             let used_rect = egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + rect.width()*frac, rect.bottom()));
-                            ui.painter().rect_filled(used_rect, 4.0, Color32::from_rgb(90, 160, 255));
+                            ui.painter().rect_filled(used_rect, 6.0, Color32::from_rgb(86, 156, 255));
+                            ui.add_space(8.0);
                         } else {
-                            ui.label("Unable to read capacity (statvfs unavailable).");
+                            ui.label(RichText::new("Could not read usage for this mount.").color(Color32::from_rgb(220,180,120)));
                         }
-                        ui.separator();
-                        if let Ok(meta) = std::fs::metadata(mp) {
-                            if let Ok(m) = meta.modified() { ui.label(format!("Modified: {}", format_time(m))); }
-                            if let Ok(a) = meta.accessed() { ui.label(format!("Accessed: {}", format_time(a))); }
-                            if let Ok(c) = meta.created() { ui.label(format!("Created: {}", format_time(c))); }
-                            #[cfg(unix)]
-                            {
-                                use std::os::unix::fs::PermissionsExt;
-                                let mode = meta.permissions().mode();
-                                ui.label(format!("Permissions: {:o} ({})", mode & 0o7777, unix_mode_string(mode)));
+                    } else {
+                        ui.label(RichText::new("Not mounted").color(Color32::from_rgb(220,180,120)));
+                        ui.label(RichText::new("Mount the volume to calculate used/free space.").small());
+                    }
+
+                    ui.separator();
+                    egui::Grid::new("disk_props_grid").num_columns(2).spacing([18.0,6.0]).show(ui, |ui| {
+                        ui.label(RichText::new("Name").color(Color32::from_rgb(170,175,185))); ui.label(&dev.name); ui.end_row();
+                        ui.label(RichText::new("Type").color(Color32::from_rgb(170,175,185))); ui.label("Folder / Volume"); ui.end_row();
+                        let fs = if dev.fsver.is_empty() { dev.fstype.clone() } else { format!("{} {}", dev.fstype, dev.fsver) };
+                        ui.label(RichText::new("Filesystem").color(Color32::from_rgb(170,175,185))); ui.label(if fs.is_empty(){"—".to_string()} else {fs}); ui.end_row();
+                        ui.label(RichText::new("Contents").color(Color32::from_rgb(170,175,185))); ui.label(format!("Size {}", dev.size)); ui.end_row();
+                        let mp = dev.mountpoint.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "—".to_string());
+                        ui.label(RichText::new("Location").color(Color32::from_rgb(170,175,185))); ui.label(mp); ui.end_row();
+                        ui.label(RichText::new("Device").color(Color32::from_rgb(170,175,185))); ui.monospace(&dev.device); ui.end_row();
+                        if !dev.partlabel.is_empty() { ui.label(RichText::new("Partition label").color(Color32::from_rgb(170,175,185))); ui.label(&dev.partlabel); ui.end_row(); }
+                        if !dev.model.is_empty() { ui.label(RichText::new("Model").color(Color32::from_rgb(170,175,185))); ui.label(&dev.model); ui.end_row(); }
+                        if !dev.uuid.is_empty() { ui.label(RichText::new("UUID").color(Color32::from_rgb(170,175,185))); ui.monospace(&dev.uuid); ui.end_row(); }
+
+                        if let Some(mp) = dev.mountpoint.as_ref() {
+                            if let Ok(meta) = std::fs::metadata(mp) {
+                                if let Ok(m) = meta.modified() { ui.label(RichText::new("Modified").color(Color32::from_rgb(170,175,185))); ui.label(format_time(m)); ui.end_row(); }
+                                if let Ok(a) = meta.accessed() { ui.label(RichText::new("Accessed").color(Color32::from_rgb(170,175,185))); ui.label(format_time(a)); ui.end_row(); }
+                                if let Ok(c) = meta.created() { ui.label(RichText::new("Created").color(Color32::from_rgb(170,175,185))); ui.label(format_time(c)); ui.end_row(); }
+                                #[cfg(unix)]
+                                {
+                                    use std::os::unix::fs::PermissionsExt;
+                                    let mode = meta.permissions().mode();
+                                    ui.label(RichText::new("Permissions").color(Color32::from_rgb(170,175,185))); ui.label(format!("{:o} ({})", mode & 0o7777, unix_mode_string(mode))); ui.end_row();
+                                }
                             }
                         }
-                        ui.separator();
-                        if ui.button("Open in Disks (gnome-disks)").clicked() {
+                    });
+
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Open in Disks").clicked() {
                             let _ = std::process::Command::new("gnome-disks").arg("--block-device").arg(&dev.device).spawn()
                                 .or_else(|_| std::process::Command::new("gnome-disks").spawn());
                         }
-                    } else {
-                        ui.label(RichText::new("Mount the partition to see capacity/permissions/timestamps.").color(Color32::from_rgb(200,170,120)));
-                        if ui.button("Open in Disks (gnome-disks)").clicked() {
-                            let _ = std::process::Command::new("gnome-disks").spawn();
+                        if let Some(mp) = dev.mountpoint.as_ref() {
+                            if ui.button("Open").clicked() { app.navigate(mp.clone()); app.dialog = Dialog::None; }
                         }
-                    }
-                    ui.add_space(6.0);
-                    if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+                        if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+                    });
                 });
         }
         Dialog::PickFolder {
