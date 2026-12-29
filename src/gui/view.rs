@@ -591,22 +591,20 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
     let in_dialog = !matches!(app.dialog, Dialog::None) || app.network_dialog.is_some() || app.rclone_crypt_dialog.is_some();
     let wants_text = ctx.wants_keyboard_input();
     let editing_path = app.editing_path;
-    let mut actions = Vec::new();
-    // read events without consuming text for widgets except our commands
+    let mut actions: Vec<KeyAction> = Vec::new();
+
     ctx.input(|i| {
         if i.key_pressed(egui::Key::Escape) { actions.push(KeyAction::Escape); }
         if in_dialog { return; }
 
         let ctrl = i.modifiers.ctrl || i.modifiers.command || i.modifiers.mac_cmd;
 
-        // Always-on shortcuts
+        // Global
         if i.key_pressed(egui::Key::F5) || (ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::R)) { actions.push(KeyAction::Refresh); }
         if ctrl && i.key_pressed(egui::Key::L) { actions.push(KeyAction::EditPath); }
         if ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N) { actions.push(KeyAction::NewFolder); }
         if i.key_pressed(egui::Key::F2) && !editing_path { actions.push(KeyAction::Rename); }
-        if i.key_pressed(egui::Key::Delete) && !wants_text { actions.push(KeyAction::Delete); }
 
-        // Command shortcuts (work even when search focused, but not while editing path)
         if !editing_path {
             if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) { actions.push(KeyAction::Copy); }
             if ctrl && i.key_pressed(egui::Key::X) { actions.push(KeyAction::Cut); }
@@ -614,16 +612,47 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
             if ctrl && i.key_pressed(egui::Key::A) { actions.push(KeyAction::SelectAll); }
             if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::T) { actions.push(KeyAction::NewFile); }
             if ctrl && i.key_pressed(egui::Key::H) { actions.push(KeyAction::ToggleHidden); }
+
+            // also handle OS copy/cut/paste events
+            for e in &i.events {
+                match e {
+                    egui::Event::Copy => actions.push(KeyAction::Copy),
+                    egui::Event::Cut => actions.push(KeyAction::Cut),
+                    egui::Event::Paste(_) => actions.push(KeyAction::Paste),
+                    _ => {}
+                }
+            }
         }
 
-        // Navigation only when not typing
         if !wants_text && !editing_path {
             if i.key_pressed(egui::Key::ArrowDown) { actions.push(KeyAction::Down); }
             if i.key_pressed(egui::Key::ArrowUp) { actions.push(KeyAction::Up); }
             if i.key_pressed(egui::Key::Enter) { actions.push(KeyAction::Enter); }
             if i.key_pressed(egui::Key::Backspace) { actions.push(KeyAction::Back); }
+            if i.key_pressed(egui::Key::Delete) { actions.push(KeyAction::Delete); }
         }
     });
+
+    // Prevent focused TextEdit (search box) from consuming command shortcuts.
+    let has_cmd = actions.iter().any(|a| matches!(a,
+        KeyAction::Copy|KeyAction::Cut|KeyAction::Paste|KeyAction::SelectAll|
+        KeyAction::NewFile|KeyAction::ToggleHidden|KeyAction::Refresh|KeyAction::EditPath|KeyAction::NewFolder
+    ));
+    if has_cmd && !in_dialog && !editing_path {
+        ctx.input_mut(|i| {
+            let ctrl = i.modifiers.ctrl || i.modifiers.command || i.modifiers.mac_cmd;
+            if ctrl {
+                i.events.retain(|e| match e {
+                    egui::Event::Key { key, pressed: true, .. } => !matches!(key,
+                        egui::Key::A|egui::Key::C|egui::Key::V|egui::Key::X|egui::Key::T|egui::Key::H|egui::Key::L|egui::Key::R|egui::Key::N
+                    ),
+                    egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => false,
+                    _ => true,
+                });
+            }
+        });
+    }
+
     actions.dedup();
     for action in actions { app.handle_key_action(action); }
 }
