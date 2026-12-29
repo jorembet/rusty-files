@@ -9,6 +9,8 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     let had_cache = app.cached_apps.is_some();
     app.preload_open_with();
     if !had_cache && app.cached_apps.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(500)); }
+    if app.poll_metadata_updates() { ctx.request_repaint(); }
+    if app.meta_rx.is_some() { ctx.request_repaint_after(std::time::Duration::from_millis(250)); }
     apply_font_scale(ctx, app.ui_font_scale);
     collect_shortcuts(app, ctx);
 
@@ -978,7 +980,12 @@ fn simple_type(entry: &FileEntry) -> &'static str {
 }
 
 fn display_size(entry: &FileEntry) -> String {
-    if entry.is_dir { "—".to_string() } else { format_size(entry.size) }
+    if entry.is_dir {
+        if let Some(sz) = entry.folder_size { return format_size(sz); }
+        if entry.meta_loaded { return format_size(entry.size); }
+        return "…".to_string();
+    }
+    format_size(entry.size)
 }
 
 fn permissions_string(entry: &FileEntry) -> String {

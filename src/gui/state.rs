@@ -3,11 +3,12 @@ use crate::gui::apps::{self, AppEntry};
 use crate::gui::network::NetworkSession;
 use crate::net::{ConnectionConfig, Protocol};
 use crate::{copy_path, hash_file, move_path, remove_path, Result, RustyError};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant, SystemTime};
 
 const PREVIEW_LIMIT: usize = 64 * 1024;
 
@@ -23,6 +24,8 @@ pub struct FileEntry {
     pub created: Option<SystemTime>,
     pub mode: Option<u32>,
     pub starred: bool,
+    pub folder_size: Option<u64>,
+    pub meta_loaded: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,6 +165,25 @@ impl Default for NetworkDialogState {
 }
 
 
+
+fn compute_dir_size(path: &Path, max_depth: usize, max_entries: usize) -> u64 {
+    let mut total = 0u64;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(path.to_path_buf(), 0)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&dir) else { continue; };
+        for item in rd.flatten() {
+            seen += 1;
+            if seen > max_entries { return total; }
+            let p = item.path();
+            let Ok(md) = fs::symlink_metadata(&p) else { continue; };
+            let ft = md.file_type();
+            if ft.is_file() { total = total.saturating_add(md.len()); }
+            else if ft.is_dir() && depth < max_depth { stack.push((p, depth + 1)); }
+        }
+    }
+    total
+}
 fn parse_lsblk_pairs(line: &str) -> std::collections::HashMap<String, String> {
     let mut map = std::collections::HashMap::new();
     let mut rest = line.trim();
@@ -181,7 +203,7 @@ fn parse_lsblk_pairs(line: &str) -> std::collections::HashMap<String, String> {
             map.insert(key, val);
             rest = stripped[consumed..].trim_start();
         } else {
-            let mut end = rest.find(' ').unwrap_or(rest.len());
+            let end = rest.find(' ').unwrap_or(rest.len());
             map.insert(key, rest[..end].to_string());
             rest = rest[end..].trim_start();
         }
@@ -370,6 +392,20 @@ pub struct FileManager {
     pub col_widths: Vec<f32>,
     pub bookmarks: Vec<PathBuf>,
     pub ui_font_scale: f32,
+    pub folder_size_cache: HashMap<PathBuf, (u64, Instant)>,
+    pub meta_rx: Option<Receiver<MetaUpdate>>,
+    pub meta_scan_id: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct MetaUpdate {
+    pub scan_id: u64,
+    pub path: PathBuf,
+    pub size: u64,
+    pub accessed: Option<SystemTime>,
+    pub created: Option<SystemTime>,
+    pub mode: Option<u32>,
+    pub folder_size: Option<u64>,
 }
 
 impl FileManager {
@@ -484,15 +520,21 @@ impl FileManager {
         self.bookmarks.retain(|b| b != path); save_bookmarks(&self.bookmarks); self.status = "Bookmark removed".to_string();
     }
 
-    fn enrich_local_entry(path: &Path, name: String, is_dir: bool, is_symlink: bool, size: u64, modified: Option<SystemTime>) -> FileEntry {
-        let (accessed, created, mode) = fs::metadata(path).ok().map(|m| {
-            #[cfg(unix)]
-            let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode()) };
-            #[cfg(not(unix))]
-            let mode = None::<u32>;
-            (m.accessed().ok(), m.created().ok(), mode)
-        }).unwrap_or((None, None, None));
-        FileEntry { name, path: path.to_path_buf(), is_dir, is_symlink, size, modified, accessed, created, mode, starred: false }
+    fn enrich_local_entry_fast(path: &Path, name: String, is_dir: bool, is_symlink: bool) -> FileEntry {
+        FileEntry {
+            name,
+            path: path.to_path_buf(),
+            is_dir,
+            is_symlink,
+            size: 0,
+            modified: None,
+            accessed: None,
+            created: None,
+            mode: None,
+            starred: false,
+            folder_size: None,
+            meta_loaded: false,
+        }
     }
 
     pub fn new(start: impl Into<PathBuf>) -> Self {
@@ -528,6 +570,9 @@ impl FileManager {
             col_widths: vec![300.0, 90.0, 110.0, 130.0, 170.0, 170.0, 170.0, 220.0, 60.0],
             bookmarks: load_bookmarks(),
             ui_font_scale: load_ui_font_scale(),
+            folder_size_cache: HashMap::new(),
+            meta_rx: None,
+            meta_scan_id: 0,
         };
         if let Err(e) = app.load() {
             app.set_error(e);
@@ -606,18 +651,78 @@ impl FileManager {
         for item in fs::read_dir(&self.current).map_err(|e| RustyError::io(&self.current, e))? {
             let item = item.map_err(|e| RustyError::io(&self.current, e))?;
             let path = item.path();
-            let m = match fs::symlink_metadata(&path) {
-                Ok(m) => m,
+            let ft = match item.file_type() {
+                Ok(ft) => ft,
                 Err(_) => continue,
             };
             let name = item.file_name().to_string_lossy().into_owned();
-            entries.push(Self::enrich_local_entry(&path, name, m.is_dir(), m.file_type().is_symlink(), m.len(), m.modified().ok()));
+            entries.push(Self::enrich_local_entry_fast(&path, name, ft.is_dir(), ft.is_symlink()));
         }
         self.entries = entries;
         self.sort_entries();
         self.refresh_details();
         self.status = format!("{} items in {}", self.entries.len(), self.current.display());
+        self.start_metadata_scan();
         Ok(())
+    }
+
+    fn start_metadata_scan(&mut self) {
+        if self.is_remote() { return; }
+        self.meta_scan_id = self.meta_scan_id.wrapping_add(1);
+        let scan_id = self.meta_scan_id;
+        let (tx, rx) = mpsc::channel::<MetaUpdate>();
+        self.meta_rx = Some(rx);
+        let paths: Vec<(PathBuf, bool)> = self.entries.iter().map(|e| (e.path.clone(), e.is_dir)).collect();
+        let cache = self.folder_size_cache.clone();
+        std::thread::spawn(move || {
+            for (path, is_dir) in paths {
+                let meta = fs::metadata(&path).ok();
+                let (size, accessed, created, mode) = if let Some(m) = &meta {
+                    #[cfg(unix)]
+                    let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode()) };
+                    #[cfg(not(unix))]
+                    let mode = None::<u32>;
+                    (m.len(), m.accessed().ok(), m.created().ok(), mode)
+                } else { (0, None, None, None) };
+                let folder_size = if is_dir {
+                    if let Some((cached, at)) = cache.get(&path) {
+                        if at.elapsed() < Duration::from_secs(30) { Some(*cached) } else { Some(compute_dir_size(&path, 2, 20_000)) }
+                    } else { Some(compute_dir_size(&path, 2, 20_000)) }
+                } else { None };
+                let _ = tx.send(MetaUpdate { scan_id, path, size, accessed, created, mode, folder_size });
+            }
+        });
+    }
+
+    pub fn poll_metadata_updates(&mut self) -> bool {
+        let Some(rx) = &self.meta_rx else { return false; };
+        let mut changed = false;
+        let mut disconnected = false;
+        for _ in 0..400 {
+            match rx.try_recv() {
+                Ok(upd) => {
+                    if upd.scan_id != self.meta_scan_id { continue; }
+                    if let Some(entry) = self.entries.iter_mut().find(|e| e.path == upd.path) {
+                        if !entry.is_dir { entry.size = upd.size; }
+                        entry.accessed = upd.accessed;
+                        entry.created = upd.created;
+                        entry.mode = upd.mode;
+                        if let Some(fs) = upd.folder_size {
+                            entry.folder_size = Some(fs);
+                            if entry.is_dir { entry.size = fs; }
+                            self.folder_size_cache.insert(entry.path.clone(), (fs, Instant::now()));
+                        }
+                        entry.meta_loaded = true;
+                        changed = true;
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => { disconnected = true; break; }
+            }
+        }
+        if disconnected { self.meta_rx = None; }
+        if changed { self.sort_entries(); }
+        changed
     }
 
     fn load_remote(&mut self) -> Result<()> {
@@ -638,6 +743,8 @@ impl FileManager {
                 created: None,
                 mode: None,
                 starred: false,
+                folder_size: None,
+                meta_loaded: true,
             });
         }
         self.entries = entries;
