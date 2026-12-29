@@ -700,8 +700,15 @@ fn render_background_menu(app: &mut FileManager, ui: &mut egui::Ui) {
     if ui.button("🔄 Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
     if ui.button("💻 Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
     ui.separator();
-    let size = calc_dir_size(&app.current, 200_000, 2);
+    let id = egui::Id::new(("bg_total_size", app.current.to_string_lossy().to_string()));
+    let cached: Option<u64> = ui.ctx().data(|d| d.get_temp(id));
+    let size = if let Some(s) = cached { s } else {
+        let s = calc_dir_size(&app.current, 200_000, 2);
+        ui.ctx().data_mut(|d| d.insert_temp(id, s));
+        s
+    };
     ui.label(format!("📦 Total size: {} ({} bytes)", crate::ops::format_bytes(size), size));
+    if ui.small_button("Recalculate").clicked() { ui.ctx().data_mut(|d| d.remove::<u64>(id)); ui.close_menu(); }
     if ui.button("ℹ Properties").clicked() {
         let p = app.current.clone();
         app.dialog = crate::gui::state::Dialog::Properties { path: p };
