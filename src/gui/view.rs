@@ -216,40 +216,50 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
 fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
     let row_h = 24.0 * app.icon_scale;
     let text = 12.5 * app.icon_scale;
-    let name_w = 260.0 * app.icon_scale;
+    let gap = 28.0 * app.icon_scale;
+    let w_name = 280.0 * app.icon_scale;
+    let w_size = 90.0 * app.icon_scale;
+    let w_type = 110.0 * app.icon_scale;
+    let w_perm = 130.0 * app.icon_scale;
+    let w_mod = 170.0 * app.icon_scale;
+    let w_acc = 170.0 * app.icon_scale;
+    let w_cre = 170.0 * app.icon_scale;
+    let w_det = 220.0 * app.icon_scale;
+    let w_star = 56.0 * app.icon_scale;
     ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-            ui.add_sized([name_w, row_h], egui::Label::new(RichText::new("Name").strong()));
-            ui.add_sized([80.0, row_h], egui::Label::new(RichText::new("Size").strong()));
-            ui.add_sized([100.0, row_h], egui::Label::new(RichText::new("Type").strong()));
-            ui.add_sized([110.0, row_h], egui::Label::new(RichText::new("Permissions").strong()));
-            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Modified").strong()));
-            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Accessed").strong()));
-            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Created").strong()));
-            ui.add_sized([190.0, row_h], egui::Label::new(RichText::new("Detailed Type").strong()));
-            ui.add_sized([50.0, row_h], egui::Label::new(RichText::new("Star").strong()));
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_sized([w_name, row_h], egui::Label::new(RichText::new("Name").strong()));
+            ui.add_sized([w_size, row_h], egui::Label::new(RichText::new("Size").strong()));
+            ui.add_sized([w_type, row_h], egui::Label::new(RichText::new("Type").strong()));
+            ui.add_sized([w_perm, row_h], egui::Label::new(RichText::new("Permissions").strong()));
+            ui.add_sized([w_mod, row_h], egui::Label::new(RichText::new("Modified").strong()));
+            ui.add_sized([w_acc, row_h], egui::Label::new(RichText::new("Accessed").strong()));
+            ui.add_sized([w_cre, row_h], egui::Label::new(RichText::new("Created").strong()));
+            ui.add_sized([w_det, row_h], egui::Label::new(RichText::new("Detailed Type").strong()));
+            ui.add_sized([w_star, row_h], egui::Label::new(RichText::new("Star").strong()));
         });
         ui.separator();
         for entry in visible {
             let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
             let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let name_resp = ui.allocate_ui_with_layout(egui::vec2(name_w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let name_resp = ui.allocate_ui_with_layout(egui::vec2(w_name, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     icons::draw(ui, kind);
+                    ui.add_space(6.0);
                     ui.selectable_label(is_marked, RichText::new(&entry.name).size(text))
                 }).inner;
                 handle_entry_interaction(app, ui, entry, name_resp);
-                ui.add_sized([80.0, row_h], egui::Label::new(RichText::new(display_size(entry)).size(text)));
-                ui.add_sized([100.0, row_h], egui::Label::new(RichText::new(simple_type(entry)).size(text)));
-                ui.add_sized([110.0, row_h], egui::Label::new(RichText::new(permissions_string(entry)).monospace().size(text)));
-                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.modified)).size(text)));
-                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.accessed)).size(text)));
-                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.created)).size(text)));
-                ui.add_sized([190.0, row_h], egui::Label::new(RichText::new(detailed_type(entry, kind)).size(text)).truncate());
+                ui.add_sized([w_size, row_h], egui::Label::new(RichText::new(display_size(entry)).size(text)));
+                ui.add_sized([w_type, row_h], egui::Label::new(RichText::new(simple_type(entry)).size(text)));
+                ui.add_sized([w_perm, row_h], egui::Label::new(RichText::new(permissions_string(entry)).monospace().size(text)).truncate());
+                ui.add_sized([w_mod, row_h], egui::Label::new(RichText::new(format_time_opt(entry.modified)).size(text)).truncate());
+                ui.add_sized([w_acc, row_h], egui::Label::new(RichText::new(format_time_opt(entry.accessed)).size(text)).truncate());
+                ui.add_sized([w_cre, row_h], egui::Label::new(RichText::new(format_time_opt(entry.created)).size(text)).truncate());
+                ui.add_sized([w_det, row_h], egui::Label::new(RichText::new(detailed_type(entry, kind)).size(text)).truncate());
                 let star = if entry.starred { "★" } else { "☆" };
-                let resp = ui.add_sized([50.0, row_h], egui::SelectableLabel::new(entry.starred, RichText::new(star).size(text).color(if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::GRAY })));
+                let resp = ui.add_sized([w_star, row_h], egui::SelectableLabel::new(entry.starred, RichText::new(star).size(text).color(if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::GRAY })));
                 if resp.clicked() { if let Some(e) = app.entries.iter_mut().find(|e| e.path == entry.path) { e.starred = !e.starred; } }
             });
         }
