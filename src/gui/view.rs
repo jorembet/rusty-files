@@ -214,54 +214,114 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
 }
 
 fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
-    let row_h = 24.0 * app.icon_scale;
+    let row_h = 28.0 * app.icon_scale;
     let text = 12.5 * app.icon_scale;
-    let gap = 28.0 * app.icon_scale;
-    let w_name = 280.0 * app.icon_scale;
-    let w_size = 90.0 * app.icon_scale;
-    let w_type = 110.0 * app.icon_scale;
-    let w_perm = 130.0 * app.icon_scale;
-    let w_mod = 170.0 * app.icon_scale;
-    let w_acc = 170.0 * app.icon_scale;
-    let w_cre = 170.0 * app.icon_scale;
-    let w_det = 220.0 * app.icon_scale;
-    let w_star = 56.0 * app.icon_scale;
+    let pad = 10.0 * app.icon_scale;
+    let cols: Vec<(&str, f32)> = vec![
+        ("Name", 300.0 * app.icon_scale),
+        ("Size", 90.0 * app.icon_scale),
+        ("Type", 110.0 * app.icon_scale),
+        ("Permissions", 130.0 * app.icon_scale),
+        ("Modified", 170.0 * app.icon_scale),
+        ("Accessed", 170.0 * app.icon_scale),
+        ("Created", 170.0 * app.icon_scale),
+        ("Detailed Type", 220.0 * app.icon_scale),
+        ("Star", 60.0 * app.icon_scale),
+    ];
+    let total_w: f32 = cols.iter().map(|c| c.1).sum();
+    let header_bg = Color32::from_rgb(44, 48, 58);
+    let grid = Color32::from_rgb(58, 63, 74);
+    let stripe = Color32::from_rgb(36, 39, 47);
+
     ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.add_sized([w_name, row_h], egui::Label::new(RichText::new("Name").strong()));
-            ui.add_sized([w_size, row_h], egui::Label::new(RichText::new("Size").strong()));
-            ui.add_sized([w_type, row_h], egui::Label::new(RichText::new("Type").strong()));
-            ui.add_sized([w_perm, row_h], egui::Label::new(RichText::new("Permissions").strong()));
-            ui.add_sized([w_mod, row_h], egui::Label::new(RichText::new("Modified").strong()));
-            ui.add_sized([w_acc, row_h], egui::Label::new(RichText::new("Accessed").strong()));
-            ui.add_sized([w_cre, row_h], egui::Label::new(RichText::new("Created").strong()));
-            ui.add_sized([w_det, row_h], egui::Label::new(RichText::new("Detailed Type").strong()));
-            ui.add_sized([w_star, row_h], egui::Label::new(RichText::new("Star").strong()));
-        });
-        ui.separator();
-        for entry in visible {
+        ui.set_min_width(total_w);
+        // header
+        let (hrect, _) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::hover());
+        ui.painter().rect_filled(hrect, 4.0, header_bg);
+        let mut x = hrect.left();
+        for (i, (name, w)) in cols.iter().enumerate() {
+            let cell = egui::Rect::from_min_size(egui::pos2(x, hrect.top()), egui::vec2(*w, row_h));
+            ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, *name, egui::FontId::proportional(text), Color32::from_rgb(210, 215, 225));
+            x += w;
+            if i + 1 < cols.len() {
+                ui.painter().line_segment([egui::pos2(x, hrect.top()+4.0), egui::pos2(x, hrect.bottom()-4.0)], egui::Stroke::new(1.0, grid));
+            }
+        }
+        ui.painter().line_segment([hrect.left_bottom(), hrect.right_bottom()], egui::Stroke::new(1.0, grid));
+
+        for (row_idx, entry) in visible.iter().enumerate() {
             let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
             let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                let name_resp = ui.allocate_ui_with_layout(egui::vec2(w_name, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    icons::draw(ui, kind);
-                    ui.add_space(6.0);
-                    ui.selectable_label(is_marked, RichText::new(&entry.name).size(text))
-                }).inner;
-                handle_entry_interaction(app, ui, entry, name_resp);
-                ui.add_sized([w_size, row_h], egui::Label::new(RichText::new(display_size(entry)).size(text)));
-                ui.add_sized([w_type, row_h], egui::Label::new(RichText::new(simple_type(entry)).size(text)));
-                ui.add_sized([w_perm, row_h], egui::Label::new(RichText::new(permissions_string(entry)).monospace().size(text)).truncate());
-                ui.add_sized([w_mod, row_h], egui::Label::new(RichText::new(format_time_opt(entry.modified)).size(text)).truncate());
-                ui.add_sized([w_acc, row_h], egui::Label::new(RichText::new(format_time_opt(entry.accessed)).size(text)).truncate());
-                ui.add_sized([w_cre, row_h], egui::Label::new(RichText::new(format_time_opt(entry.created)).size(text)).truncate());
-                ui.add_sized([w_det, row_h], egui::Label::new(RichText::new(detailed_type(entry, kind)).size(text)).truncate());
-                let star = if entry.starred { "★" } else { "☆" };
-                let resp = ui.add_sized([w_star, row_h], egui::SelectableLabel::new(entry.starred, RichText::new(star).size(text).color(if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::GRAY })));
-                if resp.clicked() { if let Some(e) = app.entries.iter_mut().find(|e| e.path == entry.path) { e.starred = !e.starred; } }
-            });
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(total_w, row_h), egui::Sense::click());
+            let bg = if is_marked { Color32::from_rgb(52, 82, 122) }
+                     else if response.hovered() { Color32::from_rgb(48, 54, 66) }
+                     else if row_idx % 2 == 1 { stripe } else { Color32::TRANSPARENT };
+            if bg != Color32::TRANSPARENT { ui.painter().rect_filled(rect, 0.0, bg); }
+
+            let mut x = rect.left();
+            let colw = |i: usize| cols[i].1;
+            // Name
+            let name_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(0), row_h));
+            let icon_pos = name_rect.left_top() + egui::vec2(pad, (row_h - 18.0*app.icon_scale)/2.0);
+            let small = egui::Rect::from_min_size(icon_pos, egui::vec2(20.0*app.icon_scale, 18.0*app.icon_scale));
+            // draw small icon using painter scaled
+            let pnt = ui.painter_at(small.expand(1.0));
+            let c = icons::color(kind);
+            let stroke = egui::Stroke::new(1.0, c);
+            if kind == icons::FileIconKind::Folder {
+                let tab = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0,3.0), small.left_top()+egui::vec2(small.width()*0.45, small.height()*0.42));
+                let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(1.0, small.height()*0.34), small.right_bottom()-egui::vec2(1.0,1.0));
+                pnt.rect_filled(tab, 1.0, c.gamma_multiply(0.85)); pnt.rect_filled(body, 2.0, c.gamma_multiply(0.55));
+                pnt.rect_stroke(tab, 1.0, stroke); pnt.rect_stroke(body, 2.0, stroke);
+            } else {
+                let body = egui::Rect::from_min_max(small.left_top()+egui::vec2(3.0,1.0), small.right_bottom()-egui::vec2(3.0,1.0));
+                pnt.rect_filled(body, 2.0, c.gamma_multiply(0.18)); pnt.rect_stroke(body, 2.0, stroke);
+                pnt.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(7.0*app.icon_scale), c);
+            }
+            let name_color = if is_marked { Color32::WHITE } else { Color32::from_rgb(230, 233, 238) };
+            ui.painter().text(name_rect.left_center() + egui::vec2(pad + 26.0*app.icon_scale, 0.0), egui::Align2::LEFT_CENTER, clip_text(&entry.name, ((colw(0)-pad*2.0-30.0*app.icon_scale)/(text*0.58)) as usize), egui::FontId::proportional(text), name_color);
+            x += colw(0);
+
+            let cells: Vec<(String, Color32, bool)> = vec![
+                (display_size(entry), Color32::from_rgb(190, 195, 205), false),
+                (simple_type(entry).to_string(), Color32::from_rgb(190, 195, 205), false),
+                (permissions_string(entry), Color32::from_rgb(170, 190, 170), true),
+                (format_time_opt(entry.modified), Color32::from_rgb(185, 190, 200), false),
+                (format_time_opt(entry.accessed), Color32::from_rgb(175, 180, 190), false),
+                (format_time_opt(entry.created), Color32::from_rgb(175, 180, 190), false),
+                (detailed_type(entry, kind), Color32::from_rgb(185, 190, 200), false),
+            ];
+            for (i, (val, color, mono)) in cells.into_iter().enumerate() {
+                let w = colw(i+1);
+                let cell = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(w, row_h));
+                let font = if mono { egui::FontId::monospace(text*0.95) } else { egui::FontId::proportional(text) };
+                let max_chars = ((w - pad*2.0)/(text*0.56)) as usize;
+                ui.painter().text(cell.left_center() + egui::vec2(pad, 0.0), egui::Align2::LEFT_CENTER, clip_text(&val, max_chars), font, color);
+                x += w;
+            }
+            // Star
+            let star_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top()), egui::vec2(colw(8), row_h));
+            let star = if entry.starred { "★" } else { "☆" };
+            let star_color = if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::from_rgb(120, 125, 135) };
+            ui.painter().text(star_rect.center(), egui::Align2::CENTER_CENTER, star, egui::FontId::proportional(text*1.1), star_color);
+
+            // grid lines
+            let mut lx = rect.left();
+            for (i, (_, w)) in cols.iter().enumerate() {
+                lx += w;
+                if i + 1 < cols.len() {
+                    ui.painter().line_segment([egui::pos2(lx, rect.top()), egui::pos2(lx, rect.bottom())], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,80)));
+                }
+            }
+            ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], egui::Stroke::new(0.5, Color32::from_rgba_unmultiplied(80,85,95,70)));
+
+            // star click zone
+            let star_resp = ui.interact(star_rect, ui.id().with(("star", &entry.path)), egui::Sense::click());
+            if star_resp.clicked() {
+                if let Some(e) = app.entries.iter_mut().find(|e| e.path == entry.path) { e.starred = !e.starred; }
+            } else {
+                handle_entry_interaction(app, ui, entry, response);
+            }
         }
     });
 }
@@ -353,9 +413,14 @@ fn draw_grid_icon(ui: &mut egui::Ui, rect: egui::Rect, kind: icons::FileIconKind
 
 fn truncate_name(name: &str, max: usize) -> String {
     if name.chars().count() <= max { return name.to_string(); }
-    let mut s: String = name.chars().take(max-1).collect();
+    let mut s: String = name.chars().take(max.saturating_sub(1)).collect();
     s.push('…');
     s
+}
+
+fn clip_text(s: &str, max_chars: usize) -> String {
+    let max_chars = max_chars.max(4);
+    if s.chars().count() <= max_chars { s.to_string() } else { truncate_name(s, max_chars) }
 }
 
 fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {
