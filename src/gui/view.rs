@@ -12,60 +12,51 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     collect_shortcuts(app, ctx);
 
     egui::TopBottomPanel::top("toolbar")
-        .frame(egui::Frame::none().fill(Color32::from_rgb(28, 31, 38)).inner_margin(egui::Margin::symmetric(14.0_f32, 10.0_f32)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))))
+        .frame(egui::Frame::none().fill(Color32::from_rgb(28, 31, 38)).inner_margin(egui::Margin::symmetric(10.0_f32, 8.0_f32)).stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(48, 54, 66))))
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Rusty Files").size(20.0).strong().color(Color32::from_rgb(235, 238, 245)));
-                ui.add_space(8.0_f32);
-                let mode = if app.is_remote() { "Network" } else { "Local" };
-                ui.label(RichText::new(mode).color(Color32::from_rgb(120, 190, 255)).strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if app.is_remote() {
-                        if ui.button("Disconnect").clicked() { app.disconnect_network(); }
-                        if ui.button("Download").clicked() { app.download_selected(); }
-                    }
-                    if ui.add(egui::Button::new(RichText::new("Connect Network").strong()).fill(Color32::from_rgb(58, 110, 170))).clicked() {
-                        app.open_network_dialog();
-                    }
-                });
-            });
-            ui.add_space(8.0_f32);
-            ui.horizontal(|ui| {
-                let nav = |ui: &mut egui::Ui, label: &str| ui.add_sized([42.0, 30.0], egui::Button::new(label));
+                let nav = |ui: &mut egui::Ui, label: &str| ui.add_sized([34.0, 28.0], egui::Button::new(label));
                 if nav(ui, "◀").on_hover_text("Back").clicked() { app.go_back(); }
                 if nav(ui, "▶").on_hover_text("Forward").clicked() { app.go_forward(); }
                 if nav(ui, "▲").on_hover_text("Up").clicked() { app.go_up(); }
                 if nav(ui, "⟳").on_hover_text("Refresh").clicked() { app.clear_error(); if let Err(e) = app.load() { app.set_error(e); } }
-                ui.add_space(6.0_f32);
-                ui.label(RichText::new("Path").color(Color32::from_rgb(150, 160, 175)));
-                let path_response = ui.add(egui::TextEdit::singleline(&mut app.path_input).desired_width(ui.available_width() - 70.0).hint_text("Masukkan path lokal atau remote..."));
+                ui.separator();
+                let path_w = (ui.available_width() * 0.35).clamp(220.0, 520.0);
+                let path_response = ui.add(egui::TextEdit::singleline(&mut app.path_input).desired_width(path_w).hint_text("Path..."));
                 if path_response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) { app.navigate_from_input(); }
-                if ui.add_sized([56.0, 30.0], egui::Button::new("Go")).clicked() { app.navigate_from_input(); }
-            });
-            ui.add_space(8.0_f32);
-            ui.horizontal_wrapped(|ui| {
-                for (label, action) in [("New Folder", "mkdir"), ("New File", "touch"), ("Rename", "rename"), ("Copy", "copy"), ("Cut", "cut"), ("Paste", "paste"), ("Delete", "delete"), ("Open", "open"), ("SHA-256", "hash")] {
-                    let clicked = ui.button(label).clicked();
-                    if clicked {
-                        match action {
-                            "mkdir" => app.start_new_folder(),
-                            "touch" => app.start_new_file(),
-                            "rename" => app.start_rename(),
-                            "copy" => app.copy_selected(),
-                            "cut" => app.cut_selected(),
-                            "paste" => app.paste(),
-                            "delete" => app.request_delete_selected(),
-                            "open" => app.open_selected(),
-                            "hash" => app.hash_selected(),
-                            _ => {}
+                if ui.small_button("Go").clicked() { app.navigate_from_input(); }
+                ui.separator();
+                ui.menu_button("☰ Menu", |ui| {
+                    for (label, action) in [("New Folder", "mkdir"), ("New File", "touch"), ("Rename", "rename"), ("Copy", "copy"), ("Cut", "cut"), ("Paste", "paste"), ("Delete", "delete"), ("Open", "open"), ("SHA-256", "hash")] {
+                        if ui.button(label).clicked() {
+                            match action {
+                                "mkdir" => app.start_new_folder(),
+                                "touch" => app.start_new_file(),
+                                "rename" => app.start_rename(),
+                                "copy" => app.copy_selected(),
+                                "cut" => app.cut_selected(),
+                                "paste" => app.paste(),
+                                "delete" => app.request_delete_selected(),
+                                "open" => app.open_selected(),
+                                "hash" => app.hash_selected(),
+                                _ => {}
+                            }
+                            ui.close_menu();
                         }
                     }
-                }
-                ui.separator();
-                ui.label(RichText::new("Search").color(Color32::from_rgb(150, 160, 175)));
-                ui.add(egui::TextEdit::singleline(&mut app.search).desired_width(180.0).hint_text("Filter nama file..."));
+                    ui.separator();
+                    if ui.button("Connect Network").clicked() { app.open_network_dialog(); ui.close_menu(); }
+                    if app.is_remote() && ui.button("Disconnect").clicked() { app.disconnect_network(); ui.close_menu(); }
+                    if app.is_remote() && ui.button("Download").clicked() { app.download_selected(); ui.close_menu(); }
+                });
+                ui.add(egui::TextEdit::singleline(&mut app.search).desired_width(160.0).hint_text("Search..."));
                 ui.checkbox(&mut app.show_hidden, "Hidden");
                 ui.checkbox(&mut app.show_details, "Details");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mode = if app.is_remote() { "Network" } else { "Local" };
+                    ui.label(RichText::new(mode).color(Color32::from_rgb(120, 190, 255)).small());
+                    ui.label(RichText::new("Rusty Files").strong().color(Color32::from_rgb(235, 238, 245)));
+                });
             });
         });
 
