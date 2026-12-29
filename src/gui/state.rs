@@ -359,6 +359,7 @@ impl FileManager {
         let Ok(out) = out else { return Vec::new(); };
         let text = String::from_utf8_lossy(&out.stdout);
         let mut devs = Vec::new();
+        let hidden = ["EE65-D5WB","SWAP","FE7C-3200","WINRE_DRV","SYSTEM_DRV"];
         for line in text.lines() {
             let m = parse_lsblk_pairs(line);
             let get = |k: &str| m.get(k).cloned().unwrap_or_default();
@@ -375,9 +376,11 @@ impl FileManager {
             if typ != "part" && typ != "disk" && typ != "loop" { continue; }
             if fstype.is_empty() { continue; }
             if typ == "loop" { continue; }
+            if name == "nvme0n1p9" { continue; }
+            if hidden.iter().any(|h| h.eq_ignore_ascii_case(&label) || h.eq_ignore_ascii_case(&name)) { continue; }
             let removable = rm == "1" || hotplug == "1" || tran == "usb";
             let mountpoint = if mount.is_empty() { None } else { Some(PathBuf::from(&mount)) };
-            let display = if !label.is_empty() { label } else if !mount.is_empty() {
+            let display = if !label.is_empty() { label.clone() } else if !mount.is_empty() {
                 PathBuf::from(&mount).file_name().and_then(|n| n.to_str()).unwrap_or(&name).to_string()
             } else { name.clone() };
             devs.push(DeviceEntry { name: display, device: path, mountpoint, size, fstype, removable });
