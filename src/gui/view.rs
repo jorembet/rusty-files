@@ -214,24 +214,44 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
 }
 
 fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
-    ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+    let row_h = 24.0 * app.icon_scale;
+    let text = 12.5 * app.icon_scale;
+    let name_w = 260.0 * app.icon_scale;
+    ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Name").strong());
-            ui.add_space(200.0 * app.icon_scale);
-            ui.label(RichText::new("Size").strong());
+            ui.spacing_mut().item_spacing.x = 12.0;
+            ui.add_sized([name_w, row_h], egui::Label::new(RichText::new("Name").strong()));
+            ui.add_sized([80.0, row_h], egui::Label::new(RichText::new("Size").strong()));
+            ui.add_sized([100.0, row_h], egui::Label::new(RichText::new("Type").strong()));
+            ui.add_sized([110.0, row_h], egui::Label::new(RichText::new("Permissions").strong()));
+            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Modified").strong()));
+            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Accessed").strong()));
+            ui.add_sized([150.0, row_h], egui::Label::new(RichText::new("Created").strong()));
+            ui.add_sized([190.0, row_h], egui::Label::new(RichText::new("Detailed Type").strong()));
+            ui.add_sized([50.0, row_h], egui::Label::new(RichText::new("Star").strong()));
         });
         ui.separator();
         for entry in visible {
             let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
             let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
-            let response = ui.horizontal(|ui| {
-                icons::draw(ui, kind);
-                let r = ui.selectable_label(is_marked, RichText::new(&entry.name).monospace().size(13.0 * app.icon_scale));
-                ui.label(format!("{:>10}", format_size(entry.size)));
-                ui.label(RichText::new(icons::badge(kind)).weak());
-                r
-            }).inner;
-            handle_entry_interaction(app, ui, entry, response);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let name_resp = ui.allocate_ui_with_layout(egui::vec2(name_w, row_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    icons::draw(ui, kind);
+                    ui.selectable_label(is_marked, RichText::new(&entry.name).size(text))
+                }).inner;
+                handle_entry_interaction(app, ui, entry, name_resp);
+                ui.add_sized([80.0, row_h], egui::Label::new(RichText::new(display_size(entry)).size(text)));
+                ui.add_sized([100.0, row_h], egui::Label::new(RichText::new(simple_type(entry)).size(text)));
+                ui.add_sized([110.0, row_h], egui::Label::new(RichText::new(permissions_string(entry)).monospace().size(text)));
+                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.modified)).size(text)));
+                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.accessed)).size(text)));
+                ui.add_sized([150.0, row_h], egui::Label::new(RichText::new(format_time_opt(entry.created)).size(text)));
+                ui.add_sized([190.0, row_h], egui::Label::new(RichText::new(detailed_type(entry, kind)).size(text)).truncate());
+                let star = if entry.starred { "★" } else { "☆" };
+                let resp = ui.add_sized([50.0, row_h], egui::SelectableLabel::new(entry.starred, RichText::new(star).size(text).color(if entry.starred { Color32::from_rgb(240, 200, 80) } else { Color32::GRAY })));
+                if resp.clicked() { if let Some(e) = app.entries.iter_mut().find(|e| e.path == entry.path) { e.starred = !e.starred; } }
+            });
         }
     });
 }
@@ -667,6 +687,54 @@ fn format_size(bytes: u64) -> String {
     } else {
         format!("{:.1} {}", size, UNITS[unit])
     }
+}
+
+fn format_time_opt(time: Option<SystemTime>) -> String {
+    time.map(format_time).unwrap_or_else(|| "—".to_string())
+}
+
+fn simple_type(entry: &FileEntry) -> &'static str {
+    if entry.is_symlink { "Link" }
+    else if entry.is_dir { "Folder" }
+    else { "File" }
+}
+
+fn display_size(entry: &FileEntry) -> String {
+    if entry.is_dir { "—".to_string() } else { format_size(entry.size) }
+}
+
+fn permissions_string(entry: &FileEntry) -> String {
+    let Some(mode) = entry.mode else { return "—".to_string(); };
+    let bits = mode & 0o777;
+    let mut s = String::with_capacity(9);
+    for (shift, chars) in [(6, ['r','w','x']), (3, ['r','w','x']), (0, ['r','w','x'])] {
+        let part = (bits >> shift) & 0o7;
+        s.push(if part & 0o4 != 0 { chars[0] } else { '-' });
+        s.push(if part & 0o2 != 0 { chars[1] } else { '-' });
+        s.push(if part & 0o1 != 0 { chars[2] } else { '-' });
+    }
+    format!("{:o} {}", bits, s)
+}
+
+fn detailed_type(entry: &FileEntry, kind: icons::FileIconKind) -> String {
+    if entry.is_symlink { return "Symbolic link".to_string(); }
+    if entry.is_dir { return "Folder".to_string(); }
+    let ext = entry.path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let label = match kind {
+        icons::FileIconKind::Image => "Image",
+        icons::FileIconKind::Video => "Video",
+        icons::FileIconKind::Audio => "Audio",
+        icons::FileIconKind::Archive => "Archive",
+        icons::FileIconKind::Code => "Source code",
+        icons::FileIconKind::Document => "Document",
+        icons::FileIconKind::Executable => "Executable",
+        icons::FileIconKind::Folder => "Folder",
+        icons::FileIconKind::Generic => "File",
+        icons::FileIconKind::Pdf => "PDF document",
+        icons::FileIconKind::Font => "Font",
+        icons::FileIconKind::Symlink => "Symbolic link",
+    };
+    if ext.is_empty() { label.to_string() } else { format!("{} (.{})", label, ext) }
 }
 
 fn format_time(time: SystemTime) -> String {

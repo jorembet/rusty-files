@@ -19,6 +19,10 @@ pub struct FileEntry {
     pub is_symlink: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub accessed: Option<SystemTime>,
+    pub created: Option<SystemTime>,
+    pub mode: Option<u32>,
+    pub starred: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,6 +270,17 @@ pub struct FileManager {
 }
 
 impl FileManager {
+    fn enrich_local_entry(path: &Path, name: String, is_dir: bool, is_symlink: bool, size: u64, modified: Option<SystemTime>) -> FileEntry {
+        let (accessed, created, mode) = fs::metadata(path).ok().map(|m| {
+            #[cfg(unix)]
+            let mode = { use std::os::unix::fs::PermissionsExt; Some(m.permissions().mode()) };
+            #[cfg(not(unix))]
+            let mode = None::<u32>;
+            (m.accessed().ok(), m.created().ok(), mode)
+        }).unwrap_or((None, None, None));
+        FileEntry { name, path: path.to_path_buf(), is_dir, is_symlink, size, modified, accessed, created, mode, starred: false }
+    }
+
     pub fn new(start: impl Into<PathBuf>) -> Self {
         let current = start.into();
         let mut app = Self {
@@ -374,14 +389,7 @@ impl FileManager {
                 Err(_) => continue,
             };
             let name = item.file_name().to_string_lossy().into_owned();
-            entries.push(FileEntry {
-                name,
-                path,
-                is_dir: m.is_dir(),
-                is_symlink: m.file_type().is_symlink(),
-                size: m.len(),
-                modified: m.modified().ok(),
-            });
+            entries.push(Self::enrich_local_entry(&path, name, m.is_dir(), m.file_type().is_symlink(), m.len(), m.modified().ok()));
         }
         self.entries = entries;
         self.sort_entries();
@@ -403,10 +411,11 @@ impl FileManager {
                 is_dir: item.is_dir,
                 is_symlink: false,
                 size: item.size,
-                modified: item
-                    .modified
-                    .map(std::time::Duration::from_secs)
-                    .map(|d| std::time::UNIX_EPOCH + d),
+                modified: item.modified.map(std::time::Duration::from_secs).map(|d| std::time::UNIX_EPOCH + d),
+                accessed: None,
+                created: None,
+                mode: None,
+                starred: false,
             });
         }
         self.entries = entries;
