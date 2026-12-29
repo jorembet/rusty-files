@@ -1,5 +1,5 @@
 use crate::gui::icons;
-use crate::gui::state::{Dialog, FileEntry, FileManager, KeyAction, SortKey, SortOrder};
+use crate::gui::state::{Dialog, FileEntry, FileManager, KeyAction, SortKey, SortOrder, ViewMode};
 use crate::net::Protocol;
 use eframe::egui::{self, Align2, Color32, RichText, ScrollArea};
 use std::path::PathBuf;
@@ -185,27 +185,19 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
 fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.label("Sort:");
-        for (label, key) in [
-            ("Name", SortKey::Name),
-            ("Size", SortKey::Size),
-            ("Modified", SortKey::Modified),
-        ] {
-            if ui.selectable_label(app.sort_key == key, label).clicked() {
-                app.sort_key = key;
-                app.sort_entries();
-            }
+        for (label, key) in [("Name", SortKey::Name), ("Size", SortKey::Size), ("Modified", SortKey::Modified)] {
+            if ui.selectable_label(app.sort_key == key, label).clicked() { app.sort_key = key; app.sort_entries(); }
         }
-        let order_label = match app.sort_order {
-            SortOrder::Asc => "↑ Asc",
-            SortOrder::Desc => "↓ Desc",
-        };
-        if ui.button(order_label).clicked() {
-            app.sort_order = match app.sort_order {
-                SortOrder::Asc => SortOrder::Desc,
-                SortOrder::Desc => SortOrder::Asc,
-            };
-            app.sort_entries();
-        }
+        let order_label = match app.sort_order { SortOrder::Asc => "↑ Asc", SortOrder::Desc => "↓ Desc" };
+        if ui.button(order_label).clicked() { app.sort_order = match app.sort_order { SortOrder::Asc => SortOrder::Desc, SortOrder::Desc => SortOrder::Asc }; app.sort_entries(); }
+        ui.separator();
+        ui.label("View:");
+        if ui.selectable_label(app.view_mode == ViewMode::List, "☰ List").clicked() { app.view_mode = ViewMode::List; }
+        if ui.selectable_label(app.view_mode == ViewMode::Grid, "▦ Icons").clicked() { app.view_mode = ViewMode::Grid; }
+        ui.separator();
+        if ui.button("−").on_hover_text("Perkecil").clicked() { app.icon_scale = (app.icon_scale - 0.1).max(0.6); }
+        ui.label(format!("{}%", (app.icon_scale * 100.0) as i32));
+        if ui.button("+").on_hover_text("Perbesar").clicked() { app.icon_scale = (app.icon_scale + 0.1).min(2.4); }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let visible = app.visible_entries().len();
             ui.label(format!("{} / {} items", visible, app.entries.len()));
@@ -214,63 +206,126 @@ fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
 }
 
 fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
-    ScrollArea::vertical()
-        .auto_shrink([false; 2])
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Name").strong());
-                ui.add_space(200.0);
-                ui.label(RichText::new("Size").strong());
-            });
-            ui.separator();
-            let visible: Vec<FileEntry> = app.visible_entries().into_iter().cloned().collect();
+    let visible: Vec<FileEntry> = app.visible_entries().into_iter().cloned().collect();
+    match app.view_mode {
+        ViewMode::List => render_list(app, ui, &visible),
+        ViewMode::Grid => render_grid(app, ui, &visible),
+    }
+}
+
+fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
+    ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Name").strong());
+            ui.add_space(200.0 * app.icon_scale);
+            ui.label(RichText::new("Size").strong());
+        });
+        ui.separator();
+        for entry in visible {
+            let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
+            let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
+            let response = ui.horizontal(|ui| {
+                icons::draw(ui, kind);
+                let r = ui.selectable_label(is_marked, RichText::new(&entry.name).monospace().size(13.0 * app.icon_scale));
+                ui.label(format!("{:>10}", format_size(entry.size)));
+                ui.label(RichText::new(icons::badge(kind)).weak());
+                r
+            }).inner;
+            handle_entry_interaction(app, ui, entry, response);
+        }
+    });
+}
+
+fn render_grid(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) {
+    let item_w = 110.0 * app.icon_scale;
+    let item_h = 96.0 * app.icon_scale;
+    let icon_sz = 40.0 * app.icon_scale;
+    ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
             for entry in visible {
-                let is_selected = app.selected.as_ref() == Some(&entry.path);
+                let is_marked = app.selected.as_ref() == Some(&entry.path) || app.selected_many.contains(&entry.path);
                 let kind = icons::kind_for_name(&entry.name, entry.is_dir, entry.is_symlink);
-                let is_marked = is_selected || app.selected_many.contains(&entry.path);
-            let response = ui
-                .horizontal(|ui| {
-                    icons::draw(ui, kind);
-                    let r = ui.selectable_label(is_marked, RichText::new(&entry.name).monospace());
-                    ui.label(format!("{:>10}", format_size(entry.size)));
-                    ui.label(RichText::new(icons::badge(kind)).weak());
-                    r
-                })
-                .inner;
-            if response.clicked() {
-                let ctrl = ui.input(|i| i.modifiers.command);
-                let shift = ui.input(|i| i.modifiers.shift);
-                if ctrl { app.toggle_select(entry.path.clone()); }
-                else if shift { app.select_range(entry.path.clone()); }
-                else { app.select_single(entry.path.clone()); }
-            }
-            if response.double_clicked() {
-                app.select_single(entry.path.clone());
-                app.open_selected();
-            }
-            response.context_menu(|ui| {
-                if !app.selected_many.contains(&entry.path) { app.select_single(entry.path.clone()); }
-                    if ui.button("Open").clicked() { app.open_selected(); ui.close_menu(); }
-                    if ui.button("Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
-                    ui.separator();
-                    if ui.button("Rename").clicked() { app.start_rename(); ui.close_menu(); }
-                    if ui.button("Cut").clicked() { app.cut_selected(); ui.close_menu(); }
-                    if ui.button("Copy").clicked() { app.copy_selected(); ui.close_menu(); }
-                    if ui.button("Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
-                    if ui.button("Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
-                    ui.separator();
-                    if ui.button("Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
-                    if ui.button("Compress").clicked() { app.compress_selected(); ui.close_menu(); }
-                    if ui.button("Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
-                    ui.separator();
-                    if ui.button("Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
-                    if ui.button("Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
-                    ui.separator();
-                    if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
-                    if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
-                });
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(item_w, item_h), egui::Sense::click());
+                if is_marked || response.hovered() {
+                    let bg = if is_marked { Color32::from_rgb(55, 85, 125) } else { Color32::from_rgb(45, 50, 60) };
+                    ui.painter().rect_filled(rect, 8.0, bg);
+                }
+                let icon_rect = egui::Rect::from_center_size(rect.center_top() + egui::vec2(0.0, 28.0 * app.icon_scale), egui::vec2(icon_sz, icon_sz));
+                draw_grid_icon(ui, icon_rect, kind);
+                let name = truncate_name(&entry.name, 18);
+                ui.painter().text(rect.center_bottom() - egui::vec2(0.0, 18.0 * app.icon_scale), egui::Align2::CENTER_CENTER, name, egui::FontId::proportional(12.0 * app.icon_scale), Color32::from_rgb(225, 228, 235));
+                let response = response.on_hover_text(entry.name.clone());
+                handle_entry_interaction(app, ui, entry, response);
             }
         });
+    });
+}
+
+fn handle_entry_interaction(app: &mut FileManager, ui: &mut egui::Ui, entry: &FileEntry, response: egui::Response) {
+    if response.clicked() {
+        let ctrl = ui.input(|i| i.modifiers.command);
+        let shift = ui.input(|i| i.modifiers.shift);
+        if ctrl { app.toggle_select(entry.path.clone()); }
+        else if shift { app.select_range(entry.path.clone()); }
+        else { app.select_single(entry.path.clone()); }
+    }
+    if response.double_clicked() {
+        app.select_single(entry.path.clone());
+        app.open_selected();
+    }
+    response.context_menu(|ui| {
+        if !app.selected_many.contains(&entry.path) { app.select_single(entry.path.clone()); }
+        if ui.button("Open").clicked() { app.open_selected(); ui.close_menu(); }
+        if ui.button("Open With...").clicked() { app.start_open_with(); ui.close_menu(); }
+        ui.separator();
+        if ui.button("Rename").clicked() { app.start_rename(); ui.close_menu(); }
+        if ui.button("Cut").clicked() { app.cut_selected(); ui.close_menu(); }
+        if ui.button("Copy").clicked() { app.copy_selected(); ui.close_menu(); }
+        if ui.button("Move to...").clicked() { app.start_move_to(); ui.close_menu(); }
+        if ui.button("Copy to...").clicked() { app.start_copy_to(); ui.close_menu(); }
+        ui.separator();
+        if ui.button("Delete").clicked() { app.request_delete_selected(); ui.close_menu(); }
+        if ui.button("Compress").clicked() { app.compress_selected(); ui.close_menu(); }
+        if ui.button("Open as Administrator").clicked() { app.open_as_admin(); ui.close_menu(); }
+        ui.separator();
+        if ui.button("Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+        if ui.button("Open Westerm").clicked() { app.open_westerm(); ui.close_menu(); }
+        ui.separator();
+        if ui.button("Properties").clicked() { app.show_properties(); ui.close_menu(); }
+        if ui.button("Select All").clicked() { app.select_all(); ui.close_menu(); }
+    });
+}
+
+fn draw_grid_icon(ui: &mut egui::Ui, rect: egui::Rect, kind: icons::FileIconKind) {
+    let p = ui.painter_at(rect.expand(2.0));
+    let c = icons::color(kind);
+    let stroke = egui::Stroke::new(1.2_f32, c);
+    match kind {
+        icons::FileIconKind::Folder => {
+            let tab = egui::Rect::from_min_max(rect.left_top() + egui::vec2(2.0, 6.0), rect.left_top() + egui::vec2(rect.width()*0.45, rect.height()*0.35));
+            let body = egui::Rect::from_min_max(rect.left_top() + egui::vec2(2.0, rect.height()*0.28), rect.right_bottom() - egui::vec2(2.0, 4.0));
+            p.rect_filled(tab, 2.0, c.gamma_multiply(0.85));
+            p.rect_filled(body, 4.0, c.gamma_multiply(0.55));
+            p.rect_stroke(tab, 2.0, stroke);
+            p.rect_stroke(body, 4.0, stroke);
+        }
+        _ => {
+            let body = egui::Rect::from_min_max(rect.left_top() + egui::vec2(6.0, 2.0), rect.right_bottom() - egui::vec2(6.0, 2.0));
+            p.rect_filled(body, 4.0, c.gamma_multiply(0.18));
+            p.rect_stroke(body, 4.0, stroke);
+            let fold = [egui::pos2(body.right()-10.0, body.top()), egui::pos2(body.right(), body.top()+10.0), egui::pos2(body.right()-10.0, body.top()+10.0)];
+            p.add(egui::Shape::convex_polygon(fold.to_vec(), c.gamma_multiply(0.45), egui::Stroke::NONE));
+            p.text(body.center(), egui::Align2::CENTER_CENTER, icons::badge(kind), egui::FontId::proportional(rect.height()*0.24), c);
+        }
+    }
+}
+
+fn truncate_name(name: &str, max: usize) -> String {
+    if name.chars().count() <= max { return name.to_string(); }
+    let mut s: String = name.chars().take(max-1).collect();
+    s.push('…');
+    s
 }
 
 fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {

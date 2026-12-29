@@ -34,6 +34,12 @@ pub enum SortOrder {
     Desc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewMode {
+    List,
+    Grid,
+}
+
 #[derive(Debug, Clone)]
 pub enum InputAction {
     NewFolder,
@@ -255,6 +261,8 @@ pub struct FileManager {
     pub context_menu: Option<PathBuf>,
     pub icon_cache: IconCache,
     pub cached_apps: Option<Vec<AppEntry>>,
+    pub view_mode: ViewMode,
+    pub icon_scale: f32,
 }
 
 impl FileManager {
@@ -285,6 +293,8 @@ impl FileManager {
             context_menu: None,
             icon_cache: IconCache::default(),
             cached_apps: None,
+            view_mode: ViewMode::List,
+            icon_scale: 1.0,
         };
         if let Err(e) = app.load() {
             app.set_error(e);
