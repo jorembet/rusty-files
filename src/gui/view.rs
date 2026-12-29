@@ -592,37 +592,38 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
     let wants_text = ctx.wants_keyboard_input();
     let editing_path = app.editing_path;
     let mut actions = Vec::new();
+    // read events without consuming text for widgets except our commands
     ctx.input(|i| {
         if i.key_pressed(egui::Key::Escape) { actions.push(KeyAction::Escape); }
         if in_dialog { return; }
 
-        // Always-on shortcuts (safe even with text focus)
-        if i.key_pressed(egui::Key::F5) || (i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::R)) { actions.push(KeyAction::Refresh); }
-        if i.modifiers.command && i.key_pressed(egui::Key::L) { actions.push(KeyAction::EditPath); }
-        if i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::N) { actions.push(KeyAction::NewFolder); }
-        if i.key_pressed(egui::Key::F2) && !editing_path { actions.push(KeyAction::Rename); }
+        let ctrl = i.modifiers.ctrl || i.modifiers.command || i.modifiers.mac_cmd;
 
-        // File-manager command shortcuts (Ctrl/Cmd combos). 
-        // Allow even when search field has focus, but not when editing path.
+        // Always-on shortcuts
+        if i.key_pressed(egui::Key::F5) || (ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::R)) { actions.push(KeyAction::Refresh); }
+        if ctrl && i.key_pressed(egui::Key::L) { actions.push(KeyAction::EditPath); }
+        if ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N) { actions.push(KeyAction::NewFolder); }
+        if i.key_pressed(egui::Key::F2) && !editing_path { actions.push(KeyAction::Rename); }
+        if i.key_pressed(egui::Key::Delete) && !wants_text { actions.push(KeyAction::Delete); }
+
+        // Command shortcuts (work even when search focused, but not while editing path)
         if !editing_path {
-            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::C) { actions.push(KeyAction::Copy); }
-            if i.modifiers.command && i.key_pressed(egui::Key::X) { actions.push(KeyAction::Cut); }
-            if i.modifiers.command && i.key_pressed(egui::Key::V) { actions.push(KeyAction::Paste); }
-            if i.modifiers.command && i.key_pressed(egui::Key::A) { actions.push(KeyAction::SelectAll); }
-            if i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::T) { actions.push(KeyAction::NewFile); }
-            if i.modifiers.command && i.key_pressed(egui::Key::H) { actions.push(KeyAction::ToggleHidden); }
+            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) { actions.push(KeyAction::Copy); }
+            if ctrl && i.key_pressed(egui::Key::X) { actions.push(KeyAction::Cut); }
+            if ctrl && i.key_pressed(egui::Key::V) { actions.push(KeyAction::Paste); }
+            if ctrl && i.key_pressed(egui::Key::A) { actions.push(KeyAction::SelectAll); }
+            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::T) { actions.push(KeyAction::NewFile); }
+            if ctrl && i.key_pressed(egui::Key::H) { actions.push(KeyAction::ToggleHidden); }
         }
 
-        // Navigation keys only when not typing text
+        // Navigation only when not typing
         if !wants_text && !editing_path {
             if i.key_pressed(egui::Key::ArrowDown) { actions.push(KeyAction::Down); }
             if i.key_pressed(egui::Key::ArrowUp) { actions.push(KeyAction::Up); }
             if i.key_pressed(egui::Key::Enter) { actions.push(KeyAction::Enter); }
             if i.key_pressed(egui::Key::Backspace) { actions.push(KeyAction::Back); }
-            if i.key_pressed(egui::Key::Delete) { actions.push(KeyAction::Delete); }
         }
     });
-    // de-dup (modifiers can produce repeats)
     actions.dedup();
     for action in actions { app.handle_key_action(action); }
 }
