@@ -384,6 +384,10 @@ impl FileManager {
         self.refresh_details();
     }
 
+    pub fn refresh(&mut self) {
+        if let Err(e) = self.load() { self.set_error(e); }
+    }
+
     pub fn load(&mut self) -> Result<()> {
         if self.network.is_some() {
             return self.load_remote();

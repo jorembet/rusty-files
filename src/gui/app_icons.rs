@@ -25,6 +25,58 @@ impl IconCache {
         self.textures.insert(icon_name.to_string(), tex.clone());
         tex
     }
+
+    pub fn get_for_entry(&mut self, ctx: &egui::Context, path: &Path, name: &str, is_dir: bool, is_symlink: bool) -> Option<egui::TextureHandle> {
+        let key = icon_name_for_entry(path, name, is_dir, is_symlink);
+        self.get(ctx, &key)
+    }
+}
+
+pub fn icon_name_for_entry(path: &Path, name: &str, is_dir: bool, is_symlink: bool) -> String {
+    if is_dir { return "folder".to_string(); }
+    if is_symlink { return "emblem-symbolic-link".to_string(); }
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if ext == "desktop" {
+        if let Some(icon) = desktop_icon(path) { return icon; }
+        return "application-x-executable".to_string();
+    }
+    match ext.as_str() {
+        "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"heic"|"avif" => "image-x-generic".to_string(),
+        "svg"|"ico" => "image-x-generic".to_string(),
+        "mp3"|"flac"|"wav"|"ogg"|"aac"|"m4a"|"opus"|"wma" => "audio-x-generic".to_string(),
+        "mp4"|"mkv"|"avi"|"mov"|"webm"|"m4v"|"wmv"|"flv" => "video-x-generic".to_string(),
+        "pdf" => "application-pdf".to_string(),
+        "zip"|"tar"|"gz"|"7z"|"rar"|"xz"|"bz2"|"zst"|"tgz"|"tbz2"|"cab" => "package-x-generic".to_string(),
+        "rs"|"py"|"js"|"ts"|"tsx"|"jsx"|"vue"|"go"|"c"|"cpp"|"h"|"hpp"|"java"|"kt"|"kts"|"php"|"rb"|"sh"|"bash"|"lua"|"dart" => "text-x-script".to_string(),
+        "html"|"htm"|"xml"|"css"|"scss" => "text-html".to_string(),
+        "json"|"yaml"|"yml"|"toml"|"sql"|"conf"|"ini"|"cfg" => "text-x-generic".to_string(),
+        "md"|"txt"|"rtf"|"log" => "text-x-generic".to_string(),
+        "doc"|"docx"|"odt" => "x-office-document".to_string(),
+        "xls"|"xlsx"|"csv"|"ods" => "x-office-spreadsheet".to_string(),
+        "ppt"|"pptx"|"odp" => "x-office-presentation".to_string(),
+        "ttf"|"otf"|"woff"|"woff2" => "font-x-generic".to_string(),
+        "deb"|"rpm"|"apk"|"appimage" => "system-software-install".to_string(),
+        "iso"|"img" => "application-x-cd-image".to_string(),
+        "exe"|"msi" => "application-x-executable".to_string(),
+        "AppImage" => "application-x-executable".to_string(),
+        _ => "text-x-preview".to_string(),
+    }
+}
+
+fn desktop_icon(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut in_desktop = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') { in_desktop = line == "[Desktop Entry]"; continue; }
+        if in_desktop {
+            if let Some(v) = line.strip_prefix("Icon=") {
+                let v = v.trim();
+                if !v.is_empty() { return Some(v.to_string()); }
+            }
+        }
+    }
+    None
 }
 
 fn load_icon(name: &str) -> Option<(Vec<u8>, u32, u32)> {
