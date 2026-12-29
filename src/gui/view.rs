@@ -426,6 +426,53 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 }
             });
         }
+        Dialog::OpenWith { path, mime, apps, recommended, mut filter, mut selected } => {
+            let mut close = false;
+            let mut open_idx: Option<usize> = None;
+            egui::Window::new("Open With").collapsible(false).resizable(true).default_size([560.0, 520.0]).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+                ui.label(RichText::new(path.display().to_string()).monospace());
+                ui.label(format!("Type: {}", mime.clone().unwrap_or_else(|| "unknown".to_string())));
+                ui.separator();
+                ui.horizontal(|ui| { ui.label("Search:"); ui.text_edit_singleline(&mut filter); });
+                ui.separator();
+                let filter_l = filter.to_lowercase();
+                let show = |i: usize| { let a = &apps[i]; filter_l.is_empty() || a.name.to_lowercase().contains(&filter_l) || a.exec.to_lowercase().contains(&filter_l) };
+                ui.label(RichText::new("Recommended Applications").strong());
+                egui::ScrollArea::vertical().max_height(150.0).id_source("rec_apps").show(ui, |ui| {
+                    let mut any = false;
+                    for &i in &recommended {
+                        if !show(i) { continue; }
+                        any = true;
+                        let a = &apps[i];
+                        let row = ui.selectable_label(selected == Some(i), &a.name);
+                        if row.clicked() { selected = Some(i); }
+                        if row.double_clicked() { open_idx = Some(i); }
+                    }
+                    if !any { ui.label("(no recommended application)"); }
+                });
+                ui.separator();
+                ui.label(RichText::new("All Applications").strong());
+                egui::ScrollArea::vertical().max_height(240.0).id_source("all_apps").show(ui, |ui| {
+                    for i in 0..apps.len() {
+                        if !show(i) { continue; }
+                        let a = &apps[i];
+                        let row = ui.selectable_label(selected == Some(i), format!("{}  —  {}", a.name, a.exec));
+                        if row.clicked() { selected = Some(i); }
+                        if row.double_clicked() { open_idx = Some(i); }
+                    }
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button("Open").clicked() { open_idx = selected; }
+                    if ui.button("Cancel").clicked() { close = true; }
+                });
+            });
+            if close { app.dialog = Dialog::None; return; }
+            if let Some(i) = open_idx { app.open_with_app(i); return; }
+            if let Dialog::OpenWith { path: p2, mime: m2, apps: a2, recommended: r2, .. } = app.dialog.clone() {
+                app.dialog = Dialog::OpenWith { path: p2, mime: m2, apps: a2, recommended: r2, filter, selected };
+            }
+        }
     }
 }
 

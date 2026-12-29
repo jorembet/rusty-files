@@ -1,3 +1,4 @@
+use crate::gui::apps::{self, AppEntry};
 use crate::gui::network::NetworkSession;
 use crate::net::{ConnectionConfig, Protocol};
 use crate::{copy_path, hash_file, move_path, remove_path, Result, RustyError};
@@ -41,23 +42,11 @@ pub enum InputAction {
 #[derive(Debug, Clone)]
 pub enum Dialog {
     None,
-    ConfirmDelete {
-        paths: Vec<PathBuf>,
-    },
-    Input {
-        title: String,
-        label: String,
-        value: String,
-        action: InputAction,
-    },
-    Properties {
-        path: PathBuf,
-    },
-    PickFolder {
-        title: String,
-        value: String,
-        move_mode: bool,
-    },
+    ConfirmDelete { paths: Vec<PathBuf> },
+    Input { title: String, label: String, value: String, action: InputAction },
+    Properties { path: PathBuf },
+    PickFolder { title: String, value: String, move_mode: bool },
+    OpenWith { path: PathBuf, mime: Option<String>, apps: Vec<AppEntry>, recommended: Vec<usize>, filter: String, selected: Option<usize> },
 }
 
 #[derive(Debug, Clone, Default)]
@@ -710,22 +699,30 @@ impl FileManager {
         self.dialog = Dialog::ConfirmDelete { paths };
     }
 
-    pub fn open_with_dialog(&mut self) {
+    pub fn start_open_with(&mut self) {
         let Some(path) = self.selected.clone() else { return; };
-        let target = path.to_string_lossy().into_owned();
-        self.dialog = Dialog::Input {
-            title: "Open With".to_string(),
-            label: "Command (file path will be appended)".to_string(),
-            value: String::new(),
-            action: InputAction::NewFile, // placeholder unused
-        };
-        // repurpose: store command in value and mark by title handled in submit_open_with
-        let _ = target;
+        if self.is_remote() {
+            self.dialog = Dialog::Input { title: "Open With".to_string(), label: "Command (file appended)".to_string(), value: "xdg-open".to_string(), action: InputAction::NewFolder };
+            return;
+        }
+        let apps = apps::load_apps();
+        let mime = apps::mime_type_for(&path);
+        let recommended = mime.as_deref().map(|m| apps::recommended_for_mime(&apps, m)).unwrap_or_default();
+        let selected = recommended.first().copied().or(if apps.is_empty() { None } else { Some(0) });
+        self.dialog = Dialog::OpenWith { path, mime, apps, recommended, filter: String::new(), selected };
     }
 
-    pub fn start_open_with(&mut self) {
-        if self.selected.is_none() { return; }
-        self.dialog = Dialog::Input { title: "Open With".to_string(), label: "Command (file appended)".to_string(), value: "xdg-open".to_string(), action: InputAction::NewFolder };
+    pub fn open_with_app(&mut self, app_index: usize) {
+        let (path, app) = match &self.dialog {
+            Dialog::OpenWith { path, apps, .. } => (path.clone(), apps.get(app_index).cloned()),
+            _ => return,
+        };
+        let Some(app) = app else { return; };
+        match apps::launch_app(&app, &path) {
+            Ok(()) => self.status = format!("Opened with {}", app.name),
+            Err(e) => self.set_error(RustyError::io(&path, e)),
+        }
+        self.dialog = Dialog::None;
     }
 
     pub fn show_properties(&mut self) {
