@@ -169,58 +169,52 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                     );
                 });
                 let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(path_w, 28.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if app.editing_path {
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut app.path_input)
-                                    .desired_width(path_w - 60.0)
-                                    .hint_text("Path..."),
-                            );
-                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                app.navigate_from_input();
-                                app.editing_path = false;
-                            }
-                            if ui.small_button("Go").clicked() {
-                                app.navigate_from_input();
-                                app.editing_path = false;
-                            }
-                            if ui.small_button("✕").clicked() {
-                                app.editing_path = false;
-                                app.path_input = app.location_label();
-                            }
-                        } else {
-                            let crumbs = breadcrumb_segments(app);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                for (i, (label, path)) in crumbs.iter().enumerate() {
-                                    let is_last = i + 1 == crumbs.len();
-                                    let text = RichText::new(label.clone()).color(if is_last {
-                                        Color32::from_rgb(235, 238, 245)
-                                    } else {
-                                        Color32::from_rgb(140, 190, 255)
-                                    });
-                                    let btn = egui::Button::new(text).frame(false);
-                                    if ui.add(btn).clicked() {
-                                        app.navigate(path.clone());
-                                    }
-                                    if !is_last {
-                                        ui.label(
-                                            RichText::new("›")
-                                                .color(Color32::from_rgb(140, 145, 155)),
-                                        );
-                                    }
-                                }
+                if app.editing_path {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut app.path_input)
+                            .desired_width(path_w - 60.0)
+                            .hint_text("Path..."),
+                    );
+                    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        app.navigate_from_input();
+                        app.editing_path = false;
+                    }
+                    if ui.small_button("Go").clicked() {
+                        app.navigate_from_input();
+                        app.editing_path = false;
+                    }
+                    if ui.small_button("✕").clicked() {
+                        app.editing_path = false;
+                        app.path_input = app.location_label();
+                    }
+                } else {
+                    let crumbs = breadcrumb_segments(app);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (i, (label, path)) in crumbs.iter().enumerate() {
+                            let is_last = i + 1 == crumbs.len();
+                            let text = RichText::new(label.clone()).color(if is_last {
+                                Color32::from_rgb(235, 238, 245)
+                            } else {
+                                Color32::from_rgb(140, 190, 255)
                             });
-                            if ui.small_button("✎").on_hover_text("Edit path").clicked() {
-                                app.editing_path = true;
-                                app.path_input = app.location_label();
+                            let btn = egui::Button::new(text).frame(false);
+                            if ui.add(btn).clicked() {
+                                app.navigate(path.clone());
+                            }
+                            if !is_last {
+                                ui.label(
+                                    RichText::new("›")
+                                        .color(Color32::from_rgb(140, 145, 155)),
+                                );
                             }
                         }
-                    },
-                );
+                    });
+                    if ui.small_button("✎").on_hover_text("Edit path").clicked() {
+                        app.editing_path = true;
+                        app.path_input = app.location_label();
+                    }
+                }
             });
             ui.separator();
         });
