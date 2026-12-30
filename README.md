@@ -8,7 +8,7 @@ RustyFiles is a lightweight file manager written in Rust, with both a CLI (`rust
 - File browsing in **List** and **Icon/Grid** view (zoomable)
 - Clickable breadcrumb path bar + editable path input
 - Multi-select (Ctrl/Shift), copy/cut/paste, move/copy-to dialog, rename, multi-rename (`{n}`, `{name}`, `{ext}`)
-- Delete (with confirmation), compress to `.tar.gz`, create folder/file
+- Move to trash (with confirmation), compress to `.tar.gz`, create folder/file
 - **New Document** templates: Empty file, `.txt`, LibreOffice (`.odt/.ods/.odp/.odg`), MS Office (`.docx/.xlsx/.pptx`)
 - Open / Open With (desktop app picker), Open as Administrator, Open Terminal / Westerm
 - Preview pane: images (thumbnail/preview), text, audio/video (open with system player), PDF/PSD render (via `pdftoppm`/ImageMagick when available), HTML snippet

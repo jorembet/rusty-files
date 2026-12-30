@@ -365,6 +365,11 @@ pub fn move_path(source: &Path, dest: &Path, force: bool) -> Result<()> {
     }
 }
 
+pub fn trash_path(path: &Path) -> Result<()> {
+    trash::delete(path).map_err(|e| RustyError::Unsupported(e.to_string()))?;
+    Ok(())
+}
+
 pub fn remove_path(path: &Path, recursive: bool, force: bool) -> Result<()> {
     let m = match meta(path) {
         Ok(m) => m,
@@ -440,6 +445,26 @@ mod tests {
         assert_eq!(stats.total_bytes, 11);
         assert_eq!(stats.extensions.get("txt"), Some(&2));
         assert_eq!(stats.largest_file.as_ref().unwrap().1, 6);
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn trash_path_moves_file_and_dir() {
+        let root = std::env::temp_dir().join(format!("rusty_files_trash_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("a.txt");
+        let dir = root.join("sub");
+        fs::write(&file, b"hello").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("b.txt"), b"world").unwrap();
+
+        trash_path(&file).unwrap();
+        trash_path(&dir).unwrap();
+
+        assert!(!file.exists());
+        assert!(!dir.exists());
 
         fs::remove_dir_all(&root).unwrap();
     }

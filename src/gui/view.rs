@@ -168,58 +168,61 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                             .color(Color32::from_rgb(235, 238, 245)),
                     );
                 });
-            });
-            let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
-    ui.allocate_ui_with_layout(
-        egui::vec2(path_w, 28.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            if app.editing_path {
-                let resp = ui.add(
-                    egui::TextEdit::singleline(&mut app.path_input)
-                        .desired_width(path_w - 60.0)
-                        .hint_text("Path..."),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    app.navigate_from_input();
-                    app.editing_path = false;
-                }
-                if ui.small_button("Go").clicked() {
-                    app.navigate_from_input();
-                    app.editing_path = false;
-                }
-                if ui.small_button("✕").clicked() {
-                    app.editing_path = false;
-                    app.path_input = app.location_label();
-                }
-            } else {
-                let crumbs = breadcrumb_segments(app);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    for (i, (label, path)) in crumbs.iter().enumerate() {
-                        let is_last = i + 1 == crumbs.len();
-                        let text = RichText::new(label.clone()).color(if is_last {
-                            Color32::from_rgb(235, 238, 245)
+                let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(path_w, 28.0),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        if app.editing_path {
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut app.path_input)
+                                    .desired_width(path_w - 60.0)
+                                    .hint_text("Path..."),
+                            );
+                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                app.navigate_from_input();
+                                app.editing_path = false;
+                            }
+                            if ui.small_button("Go").clicked() {
+                                app.navigate_from_input();
+                                app.editing_path = false;
+                            }
+                            if ui.small_button("✕").clicked() {
+                                app.editing_path = false;
+                                app.path_input = app.location_label();
+                            }
                         } else {
-                            Color32::from_rgb(140, 190, 255)
-                        });
-                        let btn = egui::Button::new(text).frame(false);
-                        if ui.add(btn).clicked() {
-                            app.navigate(path.clone());
+                            let crumbs = breadcrumb_segments(app);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for (i, (label, path)) in crumbs.iter().enumerate() {
+                                    let is_last = i + 1 == crumbs.len();
+                                    let text = RichText::new(label.clone()).color(if is_last {
+                                        Color32::from_rgb(235, 238, 245)
+                                    } else {
+                                        Color32::from_rgb(140, 190, 255)
+                                    });
+                                    let btn = egui::Button::new(text).frame(false);
+                                    if ui.add(btn).clicked() {
+                                        app.navigate(path.clone());
+                                    }
+                                    if !is_last {
+                                        ui.label(
+                                            RichText::new("›")
+                                                .color(Color32::from_rgb(140, 145, 155)),
+                                        );
+                                    }
+                                }
+                            });
+                            if ui.small_button("✎").on_hover_text("Edit path").clicked() {
+                                app.editing_path = true;
+                                app.path_input = app.location_label();
+                            }
                         }
-                        if !is_last {
-                            ui.label(RichText::new("›").color(Color32::from_rgb(140, 145, 155)));
-                        }
-                    }
-                });
-                if ui.small_button("✎").on_hover_text("Edit path").clicked() {
-                    app.editing_path = true;
-                    app.path_input = app.location_label();
-                }
-            }
-        },
-    );
-    ui.separator();
+                    },
+                );
+            });
+            ui.separator();
         });
     egui::SidePanel::left("places")
         .resizable(true)
@@ -1882,17 +1885,14 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 .resizable(false)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label(format!("Delete {} item(s)?", paths.len()));
+                    ui.label(format!("Move {} item(s) to trash?", paths.len()));
                     for path in paths.iter().take(5) {
                         ui.label(RichText::new(path.display().to_string()).monospace());
                     }
-                    let recursive = paths.iter().any(|p| p.is_dir());
-                    if recursive {
-                        ui.label("Directories will be deleted recursively.");
-                    }
+                    ui.label("Directories will be moved to trash.");
                     ui.horizontal(|ui| {
-                        if ui.button("Delete").clicked() {
-                            app.confirm_delete(recursive);
+                        if ui.button("Move to Trash").clicked() {
+                            app.confirm_delete();
                         }
                         if ui.button("Cancel").clicked() {
                             app.dialog = Dialog::None;

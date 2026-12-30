@@ -2,7 +2,7 @@ use crate::gui::app_icons::IconCache;
 use crate::gui::apps::{self, AppEntry};
 use crate::gui::network::NetworkSession;
 use crate::net::{ConnectionConfig, Protocol};
-use crate::{copy_path, hash_file, move_path, remove_path, Result, RustyError};
+use crate::{copy_path, hash_file, move_path, trash_path, Result, RustyError};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::io::Read;
@@ -1402,7 +1402,7 @@ impl FileManager {
         match result { Ok(()) => { self.status = "Done".to_string(); let _ = self.load(); } Err(e) => self.set_error(e) }
     }
 
-    pub fn confirm_delete(&mut self, recursive: bool) {
+    pub fn confirm_delete(&mut self) {
         let Dialog::ConfirmDelete { paths } = self.dialog.clone() else {
             return;
         };
@@ -1423,7 +1423,7 @@ impl FileManager {
             }
         } else {
             for path in &paths {
-                if let Err(e) = remove_path(path, recursive, false) {
+                if let Err(e) = trash_path(path) {
                     failed = Some(e);
                     break;
                 }
@@ -1433,7 +1433,7 @@ impl FileManager {
         match failed {
             None => {
                 self.folder_size_cache.retain(|p,_| p != &self.current && !p.starts_with(&self.current));
-                self.status = format!("Deleted {} item(s)", paths.len());
+                self.status = format!("Moved {} item(s) to trash", paths.len());
                 self.selected = None; self.selected_many.clear();
                 if let Err(e) = self.load() {
                     self.set_error(e);
@@ -2088,7 +2088,7 @@ mod tests {
 
         app.selected = Some(root.join("work/b.txt"));
         app.request_delete_selected();
-        app.confirm_delete(false);
+        app.confirm_delete();
         assert!(!root.join("work/b.txt").exists());
         assert!(root.join("b.txt").exists());
 

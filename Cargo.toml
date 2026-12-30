@@ -1,6 +1,6 @@
 [package]
 name = "rusty_files"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Dependency-free CLI toolkit for everyday file operations"
 license = "MIT"
@@ -35,3 +35,4 @@ ssh2 = { version = "0.9", default-features = false }
 suppaftp = "6"
 smb2 = "0.46"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "fs"] }
+trash = "5.4.2"
