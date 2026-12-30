@@ -57,94 +57,43 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                     }
                 }
                 ui.separator();
-                let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(path_w, 28.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        if app.editing_path {
-                            let resp = ui.add(
-                                egui::TextEdit::singleline(&mut app.path_input)
-                                    .desired_width(path_w - 60.0)
-                                    .hint_text("Path..."),
-                            );
-                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                                app.navigate_from_input();
-                                app.editing_path = false;
-                            }
-                            if ui.small_button("Go").clicked() {
-                                app.navigate_from_input();
-                                app.editing_path = false;
-                            }
-                            if ui.small_button("✕").clicked() {
-                                app.editing_path = false;
-                                app.path_input = app.location_label();
-                            }
-                        } else {
-                            let crumbs = breadcrumb_segments(app);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                for (i, (label, path)) in crumbs.iter().enumerate() {
-                                    let is_last = i + 1 == crumbs.len();
-                                    let text = RichText::new(label.clone()).color(if is_last {
-                                        Color32::from_rgb(235, 238, 245)
-                                    } else {
-                                        Color32::from_rgb(140, 190, 255)
-                                    });
-                                    let btn = egui::Button::new(text).frame(false);
-                                    if ui.add(btn).clicked() {
-                                        app.navigate(path.clone());
-                                    }
-                                    if !is_last {
-                                        ui.label(
-                                            RichText::new("›")
-                                                .color(Color32::from_rgb(140, 145, 155)),
-                                        );
-                                    }
-                                }
-                            });
-                            if ui.small_button("✎").on_hover_text("Edit path").clicked() {
-                                app.editing_path = true;
-                                app.path_input = app.location_label();
-                            }
-                        }
-                    },
-                );
-                ui.separator();
                 ui.menu_button("☰ Menu", |ui| {
                     for (label, action) in [
-                ("📂 New Folder  (Ctrl+Shift+N)", "mkdir"),
-                ("📄 New File  (Ctrl+T)", "touch"),
-                ("✏ Rename  (F2)", "rename"),
-                ("📋 Copy  (Ctrl+C)", "copy"),
-                ("✂ Cut  (Ctrl+X)", "cut"),
-                ("📌 Paste  (Ctrl+V)", "paste"),
-                ("🗑 Delete  (Del)", "delete"),
-                ("☑ Select All  (Ctrl+A)", "select_all"),
-                ("🔄 Refresh  (F5)", "refresh"),
-                ("👁 Show Hidden  (Ctrl+H)", "hidden"),
-                ("⌨ Edit Path  (Ctrl+L)", "path"),
-                ("# SHA-256", "hash"),
-            ] {
-                if ui.button(label).clicked() {
-                    match action {
-                        "mkdir" => app.start_new_folder(),
-                        "touch" => app.start_new_file(),
-                        "rename" => app.start_rename(),
-                        "copy" => app.copy_selected(),
-                        "cut" => app.cut_selected(),
-                        "paste" => app.paste(),
-                        "delete" => app.request_delete_selected(),
-                        "select_all" => app.select_all(),
-                        "refresh" => app.refresh(),
-                        "hidden" => app.handle_key_action(crate::gui::state::KeyAction::ToggleHidden),
-                        "path" => app.handle_key_action(crate::gui::state::KeyAction::EditPath),
-                        "hash" => app.hash_selected(),
-                        _ => {}
+                        ("📂 New Folder  (Ctrl+Shift+N)", "mkdir"),
+                        ("📄 New File  (Ctrl+T)", "touch"),
+                        ("✏ Rename  (F2)", "rename"),
+                        ("📋 Copy  (Ctrl+C)", "copy"),
+                        ("✂ Cut  (Ctrl+X)", "cut"),
+                        ("📌 Paste  (Ctrl+V)", "paste"),
+                        ("🗑 Delete  (Del)", "delete"),
+                        ("☑ Select All  (Ctrl+A)", "select_all"),
+                        ("🔄 Refresh  (F5)", "refresh"),
+                        ("👁 Show Hidden  (Ctrl+H)", "hidden"),
+                        ("⌨ Edit Path  (Ctrl+L)", "path"),
+                        ("# SHA-256", "hash"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            match action {
+                                "mkdir" => app.start_new_folder(),
+                                "touch" => app.start_new_file(),
+                                "rename" => app.start_rename(),
+                                "copy" => app.copy_selected(),
+                                "cut" => app.cut_selected(),
+                                "paste" => app.paste(),
+                                "delete" => app.request_delete_selected(),
+                                "select_all" => app.select_all(),
+                                "refresh" => app.refresh(),
+                                "hidden" => app
+                                    .handle_key_action(crate::gui::state::KeyAction::ToggleHidden),
+                                "path" => {
+                                    app.handle_key_action(crate::gui::state::KeyAction::EditPath)
+                                }
+                                "hash" => app.hash_selected(),
+                                _ => {}
+                            }
+                            ui.close_menu();
+                        }
                     }
-                    ui.close_menu();
-                }
-            }
                     ui.separator();
                     ui.menu_button("📄 New Document", |ui| {
                         for (label, key) in [
@@ -220,8 +169,58 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                     );
                 });
             });
+            let path_w = (ui.available_width() * 0.38).clamp(260.0, 620.0);
+    ui.allocate_ui_with_layout(
+        egui::vec2(path_w, 28.0),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            if app.editing_path {
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut app.path_input)
+                        .desired_width(path_w - 60.0)
+                        .hint_text("Path..."),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    app.navigate_from_input();
+                    app.editing_path = false;
+                }
+                if ui.small_button("Go").clicked() {
+                    app.navigate_from_input();
+                    app.editing_path = false;
+                }
+                if ui.small_button("✕").clicked() {
+                    app.editing_path = false;
+                    app.path_input = app.location_label();
+                }
+            } else {
+                let crumbs = breadcrumb_segments(app);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    for (i, (label, path)) in crumbs.iter().enumerate() {
+                        let is_last = i + 1 == crumbs.len();
+                        let text = RichText::new(label.clone()).color(if is_last {
+                            Color32::from_rgb(235, 238, 245)
+                        } else {
+                            Color32::from_rgb(140, 190, 255)
+                        });
+                        let btn = egui::Button::new(text).frame(false);
+                        if ui.add(btn).clicked() {
+                            app.navigate(path.clone());
+                        }
+                        if !is_last {
+                            ui.label(RichText::new("›").color(Color32::from_rgb(140, 145, 155)));
+                        }
+                    }
+                });
+                if ui.small_button("✎").on_hover_text("Edit path").clicked() {
+                    app.editing_path = true;
+                    app.path_input = app.location_label();
+                }
+            }
+        },
+    );
+    ui.separator();
         });
-
     egui::SidePanel::left("places")
         .resizable(true)
         .default_width(236.0)
@@ -391,7 +390,11 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                         Color32::from_rgb(220, 225, 235),
                     );
                 }
-                let fs = if dev.fstype.is_empty() { "".to_string() } else { format!(" {}", dev.fstype) };
+                let fs = if dev.fstype.is_empty() {
+                    "".to_string()
+                } else {
+                    format!(" {}", dev.fstype)
+                };
                 let label = if mounted {
                     format!("{} ({}{})", dev.name, dev.size, fs)
                 } else {
@@ -419,7 +422,9 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                 resp.context_menu(|ui| {
                     if mounted {
                         if ui.button("Open").clicked() {
-                            if let Some(mp) = dev.mountpoint.clone() { app.navigate(mp); }
+                            if let Some(mp) = dev.mountpoint.clone() {
+                                app.navigate(mp);
+                            }
                             ui.close_menu();
                         }
                         if ui.button("Unmount").clicked() {
@@ -438,7 +443,10 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
                         ui.close_menu();
                     }
                     if ui.button("Open in Disks").clicked() {
-                        let _ = std::process::Command::new("gnome-disks").arg("--block-device").arg(&dev.device).spawn()
+                        let _ = std::process::Command::new("gnome-disks")
+                            .arg("--block-device")
+                            .arg(&dev.device)
+                            .spawn()
                             .or_else(|_| std::process::Command::new("gnome-disks").spawn());
                         ui.close_menu();
                     }
@@ -552,15 +560,24 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
     }
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::none().fill(Color32::from_rgb(22, 25, 31)).inner_margin(egui::Margin::same(12.0)))
+        .frame(
+            egui::Frame::none()
+                .fill(Color32::from_rgb(22, 25, 31))
+                .inner_margin(egui::Margin::same(12.0)),
+        )
         .show(ctx, |ui| {
-            egui::Frame::none().fill(Color32::from_rgb(30, 34, 42)).rounding(egui::Rounding::same(12.0)).inner_margin(egui::Margin::same(10.0)).stroke(egui::Stroke::new(1.0, Color32::from_rgb(48,54,66))).show(ui, |ui| {
-                render_sort_bar(app, ui);
-                ui.add_space(4.0);
-                ui.separator();
-                ui.add_space(4.0);
-                render_table(app, ui);
-            });
+            egui::Frame::none()
+                .fill(Color32::from_rgb(30, 34, 42))
+                .rounding(egui::Rounding::same(12.0))
+                .inner_margin(egui::Margin::same(10.0))
+                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(48, 54, 66)))
+                .show(ui, |ui| {
+                    render_sort_bar(app, ui);
+                    ui.add_space(4.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+                    render_table(app, ui);
+                });
         });
 
     egui::TopBottomPanel::bottom("status")
@@ -603,30 +620,58 @@ pub fn render(app: &mut FileManager, ctx: &egui::Context) {
 }
 
 fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
-    let in_dialog = !matches!(app.dialog, Dialog::None) || app.network_dialog.is_some() || app.rclone_crypt_dialog.is_some();
+    let in_dialog = !matches!(app.dialog, Dialog::None)
+        || app.network_dialog.is_some()
+        || app.rclone_crypt_dialog.is_some();
     let wants_text = ctx.wants_keyboard_input();
     let editing_path = app.editing_path;
     let mut actions: Vec<KeyAction> = Vec::new();
 
     ctx.input(|i| {
-        if i.key_pressed(egui::Key::Escape) { actions.push(KeyAction::Escape); }
-        if in_dialog { return; }
+        if i.key_pressed(egui::Key::Escape) {
+            actions.push(KeyAction::Escape);
+        }
+        if in_dialog {
+            return;
+        }
 
         let ctrl = i.modifiers.ctrl || i.modifiers.command || i.modifiers.mac_cmd;
 
         // Global
-        if i.key_pressed(egui::Key::F5) || (ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::R)) { actions.push(KeyAction::Refresh); }
-        if ctrl && i.key_pressed(egui::Key::L) { actions.push(KeyAction::EditPath); }
-        if ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N) { actions.push(KeyAction::NewFolder); }
-        if i.key_pressed(egui::Key::F2) && !editing_path { actions.push(KeyAction::Rename); }
+        if i.key_pressed(egui::Key::F5)
+            || (ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::R))
+        {
+            actions.push(KeyAction::Refresh);
+        }
+        if ctrl && i.key_pressed(egui::Key::L) {
+            actions.push(KeyAction::EditPath);
+        }
+        if ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N) {
+            actions.push(KeyAction::NewFolder);
+        }
+        if i.key_pressed(egui::Key::F2) && !editing_path {
+            actions.push(KeyAction::Rename);
+        }
 
         if !editing_path {
-            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) { actions.push(KeyAction::Copy); }
-            if ctrl && i.key_pressed(egui::Key::X) { actions.push(KeyAction::Cut); }
-            if ctrl && i.key_pressed(egui::Key::V) { actions.push(KeyAction::Paste); }
-            if ctrl && i.key_pressed(egui::Key::A) { actions.push(KeyAction::SelectAll); }
-            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::T) { actions.push(KeyAction::NewFile); }
-            if ctrl && i.key_pressed(egui::Key::H) { actions.push(KeyAction::ToggleHidden); }
+            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::C) {
+                actions.push(KeyAction::Copy);
+            }
+            if ctrl && i.key_pressed(egui::Key::X) {
+                actions.push(KeyAction::Cut);
+            }
+            if ctrl && i.key_pressed(egui::Key::V) {
+                actions.push(KeyAction::Paste);
+            }
+            if ctrl && i.key_pressed(egui::Key::A) {
+                actions.push(KeyAction::SelectAll);
+            }
+            if ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::T) {
+                actions.push(KeyAction::NewFile);
+            }
+            if ctrl && i.key_pressed(egui::Key::H) {
+                actions.push(KeyAction::ToggleHidden);
+            }
 
             // also handle OS copy/cut/paste events
             for e in &i.events {
@@ -640,26 +685,57 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
         }
 
         if !wants_text && !editing_path {
-            if i.key_pressed(egui::Key::ArrowDown) { actions.push(KeyAction::Down); }
-            if i.key_pressed(egui::Key::ArrowUp) { actions.push(KeyAction::Up); }
-            if i.key_pressed(egui::Key::Enter) { actions.push(KeyAction::Enter); }
-            if i.key_pressed(egui::Key::Backspace) { actions.push(KeyAction::Back); }
-            if i.key_pressed(egui::Key::Delete) { actions.push(KeyAction::Delete); }
+            if i.key_pressed(egui::Key::ArrowDown) {
+                actions.push(KeyAction::Down);
+            }
+            if i.key_pressed(egui::Key::ArrowUp) {
+                actions.push(KeyAction::Up);
+            }
+            if i.key_pressed(egui::Key::Enter) {
+                actions.push(KeyAction::Enter);
+            }
+            if i.key_pressed(egui::Key::Backspace) {
+                actions.push(KeyAction::Back);
+            }
+            if i.key_pressed(egui::Key::Delete) {
+                actions.push(KeyAction::Delete);
+            }
         }
     });
 
     // Prevent focused TextEdit (search box) from consuming command shortcuts.
-    let has_cmd = actions.iter().any(|a| matches!(a,
-        KeyAction::Copy|KeyAction::Cut|KeyAction::Paste|KeyAction::SelectAll|
-        KeyAction::NewFile|KeyAction::ToggleHidden|KeyAction::Refresh|KeyAction::EditPath|KeyAction::NewFolder
-    ));
+    let has_cmd = actions.iter().any(|a| {
+        matches!(
+            a,
+            KeyAction::Copy
+                | KeyAction::Cut
+                | KeyAction::Paste
+                | KeyAction::SelectAll
+                | KeyAction::NewFile
+                | KeyAction::ToggleHidden
+                | KeyAction::Refresh
+                | KeyAction::EditPath
+                | KeyAction::NewFolder
+        )
+    });
     if has_cmd && !in_dialog && !editing_path {
         ctx.input_mut(|i| {
             let ctrl = i.modifiers.ctrl || i.modifiers.command || i.modifiers.mac_cmd;
             if ctrl {
                 i.events.retain(|e| match e {
-                    egui::Event::Key { key, pressed: true, .. } => !matches!(key,
-                        egui::Key::A|egui::Key::C|egui::Key::V|egui::Key::X|egui::Key::T|egui::Key::H|egui::Key::L|egui::Key::R|egui::Key::N
+                    egui::Event::Key {
+                        key, pressed: true, ..
+                    } => !matches!(
+                        key,
+                        egui::Key::A
+                            | egui::Key::C
+                            | egui::Key::V
+                            | egui::Key::X
+                            | egui::Key::T
+                            | egui::Key::H
+                            | egui::Key::L
+                            | egui::Key::R
+                            | egui::Key::N
                     ),
                     egui::Event::Copy | egui::Event::Cut | egui::Event::Paste(_) => false,
                     _ => true,
@@ -669,7 +745,9 @@ fn collect_shortcuts(app: &mut FileManager, ctx: &egui::Context) {
     }
 
     actions.dedup();
-    for action in actions { app.handle_key_action(action); }
+    for action in actions {
+        app.handle_key_action(action);
+    }
 }
 
 fn render_sort_bar(app: &mut FileManager, ui: &mut egui::Ui) {
@@ -721,8 +799,14 @@ fn render_table(app: &mut FileManager, ui: &mut egui::Ui) {
 }
 
 fn render_background_menu(app: &mut FileManager, ui: &mut egui::Ui) {
-    if ui.button("📂 New Folder").clicked() { app.start_new_folder(); ui.close_menu(); }
-    if ui.button("📄 New File").clicked() { app.start_new_file(); ui.close_menu(); }
+    if ui.button("📂 New Folder").clicked() {
+        app.start_new_folder();
+        ui.close_menu();
+    }
+    if ui.button("📄 New File").clicked() {
+        app.start_new_file();
+        ui.close_menu();
+    }
     ui.menu_button("📄 New Document", |ui| {
         let items = [
             ("📄 Empty File", "empty"),
@@ -736,28 +820,52 @@ fn render_background_menu(app: &mut FileManager, ui: &mut egui::Ui) {
             ("📃 Text File.txt", "txt"),
         ];
         for (label, key) in items {
-            if ui.button(label).clicked() { app.create_document(key); ui.close_menu(); }
+            if ui.button(label).clicked() {
+                app.create_document(key);
+                ui.close_menu();
+            }
         }
     });
     ui.separator();
     let can_paste = !matches!(app.clipboard, crate::gui::state::Clipboard::Empty);
     ui.add_enabled_ui(can_paste, |ui| {
-        if ui.button("📌 Paste Files").clicked() { app.paste(); ui.close_menu(); }
+        if ui.button("📌 Paste Files").clicked() {
+            app.paste();
+            ui.close_menu();
+        }
     });
     ui.separator();
-    if ui.button("☑ Select All").clicked() { app.select_all(); ui.close_menu(); }
-    if ui.button("🔄 Reload / Refresh").clicked() { app.refresh(); ui.close_menu(); }
-    if ui.button("💻 Open Terminal").clicked() { app.open_terminal_here(); ui.close_menu(); }
+    if ui.button("☑ Select All").clicked() {
+        app.select_all();
+        ui.close_menu();
+    }
+    if ui.button("🔄 Reload / Refresh").clicked() {
+        app.refresh();
+        ui.close_menu();
+    }
+    if ui.button("💻 Open Terminal").clicked() {
+        app.open_terminal_here();
+        ui.close_menu();
+    }
     ui.separator();
     let id = egui::Id::new(("bg_total_size", app.current.to_string_lossy().to_string()));
     let cached: Option<u64> = ui.ctx().data(|d| d.get_temp(id));
-    let size = if let Some(s) = cached { s } else {
+    let size = if let Some(s) = cached {
+        s
+    } else {
         let s = calc_dir_size(&app.current, 200_000, 2);
         ui.ctx().data_mut(|d| d.insert_temp(id, s));
         s
     };
-    ui.label(format!("📦 Total size: {} ({} bytes)", crate::ops::format_bytes(size), size));
-    if ui.small_button("Recalculate").clicked() { ui.ctx().data_mut(|d| d.remove::<u64>(id)); ui.close_menu(); }
+    ui.label(format!(
+        "📦 Total size: {} ({} bytes)",
+        crate::ops::format_bytes(size),
+        size
+    ));
+    if ui.small_button("Recalculate").clicked() {
+        ui.ctx().data_mut(|d| d.remove::<u64>(id));
+        ui.close_menu();
+    }
     if ui.button("ℹ Properties").clicked() {
         let p = app.current.clone();
         app.dialog = crate::gui::state::Dialog::Properties { path: p };
@@ -766,20 +874,41 @@ fn render_background_menu(app: &mut FileManager, ui: &mut egui::Ui) {
 }
 
 fn calc_dir_size(path: &std::path::Path, max_entries: usize, max_depth: usize) -> u64 {
-    fn walk(p: &std::path::Path, depth: usize, max_depth: usize, seen: &mut usize, max_entries: usize) -> u64 {
-        if *seen >= max_entries { return 0; }
+    fn walk(
+        p: &std::path::Path,
+        depth: usize,
+        max_depth: usize,
+        seen: &mut usize,
+        max_entries: usize,
+    ) -> u64 {
+        if *seen >= max_entries {
+            return 0;
+        }
         let mut total = 0u64;
-        let rd = match std::fs::read_dir(p) { Ok(r)=>r, Err(_)=>return 0 };
+        let rd = match std::fs::read_dir(p) {
+            Ok(r) => r,
+            Err(_) => return 0,
+        };
         for it in rd {
-            if *seen >= max_entries { break; }
-            let it = match it { Ok(x)=>x, Err(_)=>continue };
+            if *seen >= max_entries {
+                break;
+            }
+            let it = match it {
+                Ok(x) => x,
+                Err(_) => continue,
+            };
             *seen += 1;
-            let ft = match it.file_type() { Ok(t)=>t, Err(_)=>continue };
+            let ft = match it.file_type() {
+                Ok(t) => t,
+                Err(_) => continue,
+            };
             let p = it.path();
             if ft.is_file() {
-                if let Ok(m) = it.metadata() { total += m.len(); }
+                if let Ok(m) = it.metadata() {
+                    total += m.len();
+                }
             } else if ft.is_dir() && depth < max_depth {
-                total += walk(&p, depth+1, max_depth, seen, max_entries);
+                total += walk(&p, depth + 1, max_depth, seen, max_entries);
             }
         }
         total
@@ -1151,16 +1280,23 @@ fn render_list(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
         let rem = ui.available_rect_before_wrap();
         if rem.height() > 4.0 {
             let resp = ui.interact(rem, ui.id().with("list_empty_bg"), egui::Sense::click());
-            resp.context_menu(|ui| { render_background_menu(app, ui); });
+            resp.context_menu(|ui| {
+                render_background_menu(app, ui);
+            });
         }
     });
     // also cover viewport area below scroll content (when content shorter than viewport)
     let vp = ui.clip_rect();
     let used_bottom = ui.min_rect().bottom();
-    let below = egui::Rect::from_min_max(egui::pos2(vp.left(), used_bottom.max(vp.top()).min(vp.bottom())), vp.right_bottom());
+    let below = egui::Rect::from_min_max(
+        egui::pos2(vp.left(), used_bottom.max(vp.top()).min(vp.bottom())),
+        vp.right_bottom(),
+    );
     if below.height() > 4.0 {
         let resp = ui.interact(below, ui.id().with("list_empty_vp"), egui::Sense::click());
-        resp.context_menu(|ui| { render_background_menu(app, ui); });
+        resp.context_menu(|ui| {
+            render_background_menu(app, ui);
+        });
     }
 }
 
@@ -1251,7 +1387,9 @@ fn render_grid(app: &mut FileManager, ui: &mut egui::Ui, visible: &[FileEntry]) 
             let rem = ui.available_rect_before_wrap();
             if rem.height() > 4.0 {
                 let resp = ui.interact(rem, ui.id().with("grid_empty_bg"), egui::Sense::click());
-                resp.context_menu(|ui| { render_background_menu(app, ui); });
+                resp.context_menu(|ui| {
+                    render_background_menu(app, ui);
+                });
             }
         });
 }
@@ -1308,7 +1446,10 @@ fn handle_entry_interaction(
         }
         let can_paste = !matches!(app.clipboard, crate::gui::state::Clipboard::Empty);
         ui.add_enabled_ui(can_paste, |ui| {
-            if ui.button("📌 Paste Files").clicked() { app.paste(); ui.close_menu(); }
+            if ui.button("📌 Paste Files").clicked() {
+                app.paste();
+                ui.close_menu();
+            }
         });
         ui.menu_button("📑 Copy Path", |ui| {
             if ui.button("📍 Copy Full Path").clicked() {
@@ -1581,7 +1722,11 @@ fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {
                 "Type: {}",
                 if entry.is_dir { "Directory" } else { "File" }
             ));
-            ui.label(format!("Size: {} ({} bytes)", crate::ops::format_bytes(entry.size), entry.size));
+            ui.label(format!(
+                "Size: {} ({} bytes)",
+                crate::ops::format_bytes(entry.size),
+                entry.size
+            ));
             if let Some(m) = entry.modified {
                 ui.label(format!("Modified: {}", format_time(m)));
             }
@@ -1606,7 +1751,11 @@ fn render_details(app: &mut FileManager, ui: &mut egui::Ui) {
                 "File"
             }
         ));
-        ui.label(format!("Size: {} ({} bytes)", crate::ops::format_bytes(meta.len()), meta.len()));
+        ui.label(format!(
+            "Size: {} ({} bytes)",
+            crate::ops::format_bytes(meta.len()),
+            meta.len()
+        ));
         if let Ok(modified) = meta.modified() {
             ui.label(format!("Modified: {}", format_time(modified)));
         }
@@ -1802,20 +1951,42 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                     if let Ok(meta) = std::fs::symlink_metadata(&path) {
                         ui.label(format!(
                             "Type: {}",
-                            if meta.is_dir() { "Directory" } else if meta.file_type().is_symlink() { "Symlink" } else { "File" }
+                            if meta.is_dir() {
+                                "Directory"
+                            } else if meta.file_type().is_symlink() {
+                                "Symlink"
+                            } else {
+                                "File"
+                            }
                         ));
-                        ui.label(format!("Size: {} ({} bytes)", crate::ops::format_bytes(meta.len()), meta.len()));
-                        if let Ok(m) = meta.modified() { ui.label(format!("Modified: {}", format_time(m))); }
-                        if let Ok(a) = meta.accessed() { ui.label(format!("Accessed: {}", format_time(a))); }
-                        if let Ok(c) = meta.created() { ui.label(format!("Created: {}", format_time(c))); }
+                        ui.label(format!(
+                            "Size: {} ({} bytes)",
+                            crate::ops::format_bytes(meta.len()),
+                            meta.len()
+                        ));
+                        if let Ok(m) = meta.modified() {
+                            ui.label(format!("Modified: {}", format_time(m)));
+                        }
+                        if let Ok(a) = meta.accessed() {
+                            ui.label(format!("Accessed: {}", format_time(a)));
+                        }
+                        if let Ok(c) = meta.created() {
+                            ui.label(format!("Created: {}", format_time(c)));
+                        }
                         #[cfg(unix)]
                         {
                             use std::os::unix::fs::PermissionsExt;
                             let mode = meta.permissions().mode();
-                            ui.label(format!("Permissions: {:o} ({})", mode & 0o7777, unix_mode_string(mode)));
+                            ui.label(format!(
+                                "Permissions: {:o} ({})",
+                                mode & 0o7777,
+                                unix_mode_string(mode)
+                            ));
                         }
                     }
-                    if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+                    if ui.button("Close").clicked() {
+                        app.dialog = Dialog::None;
+                    }
                 });
         }
         Dialog::DeviceInfo { dev } => {
@@ -1825,14 +1996,22 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                 .default_width(520.0)
                 .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    let icon_name = if dev.removable { "drive-removable-media-usb" } else { "drive-harddisk-system" };
+                    let icon_name = if dev.removable {
+                        "drive-removable-media-usb"
+                    } else {
+                        "drive-harddisk-system"
+                    };
                     ui.horizontal(|ui| {
                         if let Some(tex) = app.icon_cache.get(ui.ctx(), icon_name) {
                             ui.image((tex.id(), egui::vec2(48.0, 48.0)));
                         }
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&dev.name).strong().size(18.0));
-                            ui.label(RichText::new(&dev.device).monospace().color(Color32::from_rgb(170,175,185)));
+                            ui.label(
+                                RichText::new(&dev.device)
+                                    .monospace()
+                                    .color(Color32::from_rgb(170, 175, 185)),
+                            );
                         });
                     });
                     ui.add_space(8.0);
@@ -1845,62 +2024,174 @@ fn render_dialog(app: &mut FileManager, ctx: &egui::Context) {
                             let total_s = crate::ops::format_bytes(usage.total);
                             let free_s = crate::ops::format_bytes(usage.free);
                             ui.add_space(4.0);
-                            ui.label(RichText::new(format!("{} used of {}", used_s, total_s)).strong());
-                            ui.label(RichText::new(format!("{} free", free_s)).color(Color32::from_rgb(170,175,185)));
+                            ui.label(
+                                RichText::new(format!("{} used of {}", used_s, total_s)).strong(),
+                            );
+                            ui.label(
+                                RichText::new(format!("{} free", free_s))
+                                    .color(Color32::from_rgb(170, 175, 185)),
+                            );
                             ui.add_space(6.0);
-                            let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(460.0), 18.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 6.0, Color32::from_rgb(70, 74, 84));
-                            let frac = (usage.used as f64 / usage.total.max(1) as f64).clamp(0.0, 1.0) as f32;
-                            let used_rect = egui::Rect::from_min_max(rect.left_top(), egui::pos2(rect.left() + rect.width()*frac, rect.bottom()));
-                            ui.painter().rect_filled(used_rect, 6.0, Color32::from_rgb(86, 156, 255));
+                            let (rect, _) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width().min(460.0), 18.0),
+                                egui::Sense::hover(),
+                            );
+                            ui.painter()
+                                .rect_filled(rect, 6.0, Color32::from_rgb(70, 74, 84));
+                            let frac = (usage.used as f64 / usage.total.max(1) as f64)
+                                .clamp(0.0, 1.0) as f32;
+                            let used_rect = egui::Rect::from_min_max(
+                                rect.left_top(),
+                                egui::pos2(rect.left() + rect.width() * frac, rect.bottom()),
+                            );
+                            ui.painter().rect_filled(
+                                used_rect,
+                                6.0,
+                                Color32::from_rgb(86, 156, 255),
+                            );
                             ui.add_space(8.0);
                         } else {
-                            ui.label(RichText::new("Could not read usage for this mount.").color(Color32::from_rgb(220,180,120)));
+                            ui.label(
+                                RichText::new("Could not read usage for this mount.")
+                                    .color(Color32::from_rgb(220, 180, 120)),
+                            );
                         }
                     } else {
-                        ui.label(RichText::new("Not mounted").color(Color32::from_rgb(220,180,120)));
-                        ui.label(RichText::new("Mount the volume to calculate used/free space.").small());
+                        ui.label(
+                            RichText::new("Not mounted").color(Color32::from_rgb(220, 180, 120)),
+                        );
+                        ui.label(
+                            RichText::new("Mount the volume to calculate used/free space.").small(),
+                        );
                     }
 
                     ui.separator();
-                    egui::Grid::new("disk_props_grid").num_columns(2).spacing([18.0,6.0]).show(ui, |ui| {
-                        ui.label(RichText::new("Name").color(Color32::from_rgb(170,175,185))); ui.label(&dev.name); ui.end_row();
-                        ui.label(RichText::new("Type").color(Color32::from_rgb(170,175,185))); ui.label("Folder / Volume"); ui.end_row();
-                        let fs = if dev.fsver.is_empty() { dev.fstype.clone() } else { format!("{} {}", dev.fstype, dev.fsver) };
-                        ui.label(RichText::new("Filesystem").color(Color32::from_rgb(170,175,185))); ui.label(if fs.is_empty(){"—".to_string()} else {fs}); ui.end_row();
-                        ui.label(RichText::new("Contents").color(Color32::from_rgb(170,175,185))); ui.label(format!("Size {}", dev.size)); ui.end_row();
-                        let mp = dev.mountpoint.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "—".to_string());
-                        ui.label(RichText::new("Location").color(Color32::from_rgb(170,175,185))); ui.label(mp); ui.end_row();
-                        ui.label(RichText::new("Device").color(Color32::from_rgb(170,175,185))); ui.monospace(&dev.device); ui.end_row();
-                        if !dev.partlabel.is_empty() { ui.label(RichText::new("Partition label").color(Color32::from_rgb(170,175,185))); ui.label(&dev.partlabel); ui.end_row(); }
-                        if !dev.model.is_empty() { ui.label(RichText::new("Model").color(Color32::from_rgb(170,175,185))); ui.label(&dev.model); ui.end_row(); }
-                        if !dev.uuid.is_empty() { ui.label(RichText::new("UUID").color(Color32::from_rgb(170,175,185))); ui.monospace(&dev.uuid); ui.end_row(); }
+                    egui::Grid::new("disk_props_grid")
+                        .num_columns(2)
+                        .spacing([18.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("Name").color(Color32::from_rgb(170, 175, 185)));
+                            ui.label(&dev.name);
+                            ui.end_row();
+                            ui.label(RichText::new("Type").color(Color32::from_rgb(170, 175, 185)));
+                            ui.label("Folder / Volume");
+                            ui.end_row();
+                            let fs = if dev.fsver.is_empty() {
+                                dev.fstype.clone()
+                            } else {
+                                format!("{} {}", dev.fstype, dev.fsver)
+                            };
+                            ui.label(
+                                RichText::new("Filesystem").color(Color32::from_rgb(170, 175, 185)),
+                            );
+                            ui.label(if fs.is_empty() { "—".to_string() } else { fs });
+                            ui.end_row();
+                            ui.label(
+                                RichText::new("Contents").color(Color32::from_rgb(170, 175, 185)),
+                            );
+                            ui.label(format!("Size {}", dev.size));
+                            ui.end_row();
+                            let mp = dev
+                                .mountpoint
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| "—".to_string());
+                            ui.label(
+                                RichText::new("Location").color(Color32::from_rgb(170, 175, 185)),
+                            );
+                            ui.label(mp);
+                            ui.end_row();
+                            ui.label(
+                                RichText::new("Device").color(Color32::from_rgb(170, 175, 185)),
+                            );
+                            ui.monospace(&dev.device);
+                            ui.end_row();
+                            if !dev.partlabel.is_empty() {
+                                ui.label(
+                                    RichText::new("Partition label")
+                                        .color(Color32::from_rgb(170, 175, 185)),
+                                );
+                                ui.label(&dev.partlabel);
+                                ui.end_row();
+                            }
+                            if !dev.model.is_empty() {
+                                ui.label(
+                                    RichText::new("Model").color(Color32::from_rgb(170, 175, 185)),
+                                );
+                                ui.label(&dev.model);
+                                ui.end_row();
+                            }
+                            if !dev.uuid.is_empty() {
+                                ui.label(
+                                    RichText::new("UUID").color(Color32::from_rgb(170, 175, 185)),
+                                );
+                                ui.monospace(&dev.uuid);
+                                ui.end_row();
+                            }
 
-                        if let Some(mp) = dev.mountpoint.as_ref() {
-                            if let Ok(meta) = std::fs::metadata(mp) {
-                                if let Ok(m) = meta.modified() { ui.label(RichText::new("Modified").color(Color32::from_rgb(170,175,185))); ui.label(format_time(m)); ui.end_row(); }
-                                if let Ok(a) = meta.accessed() { ui.label(RichText::new("Accessed").color(Color32::from_rgb(170,175,185))); ui.label(format_time(a)); ui.end_row(); }
-                                if let Ok(c) = meta.created() { ui.label(RichText::new("Created").color(Color32::from_rgb(170,175,185))); ui.label(format_time(c)); ui.end_row(); }
-                                #[cfg(unix)]
-                                {
-                                    use std::os::unix::fs::PermissionsExt;
-                                    let mode = meta.permissions().mode();
-                                    ui.label(RichText::new("Permissions").color(Color32::from_rgb(170,175,185))); ui.label(format!("{:o} ({})", mode & 0o7777, unix_mode_string(mode))); ui.end_row();
+                            if let Some(mp) = dev.mountpoint.as_ref() {
+                                if let Ok(meta) = std::fs::metadata(mp) {
+                                    if let Ok(m) = meta.modified() {
+                                        ui.label(
+                                            RichText::new("Modified")
+                                                .color(Color32::from_rgb(170, 175, 185)),
+                                        );
+                                        ui.label(format_time(m));
+                                        ui.end_row();
+                                    }
+                                    if let Ok(a) = meta.accessed() {
+                                        ui.label(
+                                            RichText::new("Accessed")
+                                                .color(Color32::from_rgb(170, 175, 185)),
+                                        );
+                                        ui.label(format_time(a));
+                                        ui.end_row();
+                                    }
+                                    if let Ok(c) = meta.created() {
+                                        ui.label(
+                                            RichText::new("Created")
+                                                .color(Color32::from_rgb(170, 175, 185)),
+                                        );
+                                        ui.label(format_time(c));
+                                        ui.end_row();
+                                    }
+                                    #[cfg(unix)]
+                                    {
+                                        use std::os::unix::fs::PermissionsExt;
+                                        let mode = meta.permissions().mode();
+                                        ui.label(
+                                            RichText::new("Permissions")
+                                                .color(Color32::from_rgb(170, 175, 185)),
+                                        );
+                                        ui.label(format!(
+                                            "{:o} ({})",
+                                            mode & 0o7777,
+                                            unix_mode_string(mode)
+                                        ));
+                                        ui.end_row();
+                                    }
                                 }
                             }
-                        }
-                    });
+                        });
 
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if ui.button("Open in Disks").clicked() {
-                            let _ = std::process::Command::new("gnome-disks").arg("--block-device").arg(&dev.device).spawn()
+                            let _ = std::process::Command::new("gnome-disks")
+                                .arg("--block-device")
+                                .arg(&dev.device)
+                                .spawn()
                                 .or_else(|_| std::process::Command::new("gnome-disks").spawn());
                         }
                         if let Some(mp) = dev.mountpoint.as_ref() {
-                            if ui.button("Open").clicked() { app.navigate(mp.clone()); app.dialog = Dialog::None; }
+                            if ui.button("Open").clicked() {
+                                app.navigate(mp.clone());
+                                app.dialog = Dialog::None;
+                            }
                         }
-                        if ui.button("Close").clicked() { app.dialog = Dialog::None; }
+                        if ui.button("Close").clicked() {
+                            app.dialog = Dialog::None;
+                        }
                     });
                 });
         }
@@ -2323,7 +2614,11 @@ fn detailed_type(entry: &FileEntry, kind: icons::FileIconKind) -> String {
 
 fn unix_mode_string(mode: u32) -> String {
     let mut s = String::with_capacity(9);
-    for (shift, chars) in [(6, ['r','w','x']), (3, ['r','w','x']), (0, ['r','w','x'])] {
+    for (shift, chars) in [
+        (6, ['r', 'w', 'x']),
+        (3, ['r', 'w', 'x']),
+        (0, ['r', 'w', 'x']),
+    ] {
         let b = (mode >> shift) & 0o7;
         s.push(if b & 4 != 0 { chars[0] } else { '-' });
         s.push(if b & 2 != 0 { chars[1] } else { '-' });
@@ -2333,13 +2628,21 @@ fn unix_mode_string(mode: u32) -> String {
 }
 
 fn disk_usage(mount: &std::path::Path) -> Option<crate::gui::state::DiskUsage> {
-    let out = std::process::Command::new("df").args(["-B1","-P"]).arg(mount).output().ok()?;
-    if !out.status.success() { return None; }
+    let out = std::process::Command::new("df")
+        .args(["-B1", "-P"])
+        .arg(mount)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().nth(1)?;
     // Filesystem 1B-blocks Used Available Capacity Mounted on
     let parts: Vec<&str> = line.split_whitespace().collect();
-    if parts.len() < 4 { return None; }
+    if parts.len() < 4 {
+        return None;
+    }
     let total = parts[1].parse::<u64>().ok()?;
     let used = parts[2].parse::<u64>().ok()?;
     let free = parts[3].parse::<u64>().ok()?;
