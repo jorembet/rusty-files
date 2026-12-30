@@ -4,6 +4,7 @@ pub mod smb;
 
 use crate::error::{Result, RustyError};
 use std::fmt;
+use std::io::{Read, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -45,6 +46,8 @@ pub struct ConnectionConfig {
     pub password: String,
     pub share: String,
     pub secure_ftp: bool,
+    /// Optional SSH private key file path (SFTP only; empty = password/agent/defaults).
+    pub key_path: String,
 }
 
 impl ConnectionConfig {
@@ -79,6 +82,27 @@ pub trait RemoteFs {
     fn remove_file(&mut self, path: &str) -> Result<()>;
     fn remove_dir_recursive(&mut self, path: &str) -> Result<()>;
     fn rename(&mut self, from: &str, to: &str) -> Result<()>;
+
+    /// Stream a remote file into `dest` without holding it all in memory.
+    /// Default implementation buffers via `read_file`; backends should override
+    /// for large-file safety.
+    fn download_to(&mut self, remote: &str, dest: &mut dyn Write) -> Result<u64> {
+        let data = self.read_file(remote)?;
+        dest.write_all(&data)
+            .map_err(|e| remote_error(format!("write local for {}", remote), e))?;
+        Ok(data.len() as u64)
+    }
+
+    /// Stream `src` into a remote file without buffering it all in memory.
+    /// Default implementation buffers via `write_file`; backends should
+    /// override for large-file safety.
+    fn upload_from(&mut self, src: &mut dyn Read, remote: &str) -> Result<u64> {
+        let mut data = Vec::new();
+        src.read_to_end(&mut data)
+            .map_err(|e| remote_error(format!("read local for {}", remote), e))?;
+        self.write_file(remote, &data)?;
+        Ok(data.len() as u64)
+    }
 }
 
 pub fn connect(config: &ConnectionConfig) -> Result<Box<dyn RemoteFs>> {

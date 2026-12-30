@@ -1,5 +1,6 @@
 use crate::error::Result;
 use crate::net::{connect, ConnectionConfig, RemoteEntry, RemoteFs};
+use std::io::Write;
 
 pub struct NetworkSession {
     pub config: ConnectionConfig,
@@ -98,8 +99,13 @@ impl NetworkSession {
             }
             return Ok(());
         }
-        let data = self.backend.read_file(remote_path)?;
-        std::fs::write(&dest, data).map_err(|e| crate::error::RustyError::io(&dest, e))
+        let file = std::fs::File::create(&dest).map_err(|e| crate::error::RustyError::io(&dest, e))?;
+        let mut writer = std::io::BufWriter::new(file);
+        self.backend.download_to(remote_path, &mut writer)?;
+        writer
+            .flush()
+            .map_err(|e| crate::error::RustyError::io(&dest, e))?;
+        Ok(())
     }
 
     pub fn upload_from_local(&mut self, local: &std::path::Path, remote_dir: &str) -> Result<()> {
@@ -121,7 +127,9 @@ impl NetworkSession {
             }
             return Ok(());
         }
-        let data = std::fs::read(local).map_err(|e| crate::error::RustyError::io(local, e))?;
-        self.write(&remote_path, &data)
+        let file = std::fs::File::open(local).map_err(|e| crate::error::RustyError::io(local, e))?;
+        let mut reader = std::io::BufReader::new(file);
+        self.backend.upload_from(&mut reader, &remote_path)?;
+        Ok(())
     }
 }

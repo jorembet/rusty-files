@@ -78,7 +78,8 @@ fn full_workflow() {
     let (stats, result) = sandbox.run(&["stats", &sandbox.arg("src")]);
     assert!(result.is_ok());
     assert!(stats.contains("files:       3"));
-    assert!(stats.contains("total bytes: 23"));
+    assert!(stats.contains("total size:"));
+    assert!(stats.contains("(23 bytes)"));
 
     let (digest, result) = sandbox.run(&["hash", &sandbox.arg("src/a.txt")]);
     assert!(result.is_ok());

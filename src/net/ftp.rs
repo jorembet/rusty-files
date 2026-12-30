@@ -132,6 +132,22 @@ impl RemoteFs for FtpBackend {
             .rename(from, to)
             .map_err(|e| remote_error(format!("FTP rename {}", from), e))
     }
+
+    fn download_to(&mut self, remote: &str, dest: &mut dyn std::io::Write) -> Result<u64> {
+        self.ftp
+            .retr(remote, |reader| {
+                std::io::copy(reader, dest)
+                    .map_err(suppaftp::FtpError::ConnectionError)
+            })
+            .map_err(|e| remote_error(format!("FTP read {}", remote), e))
+    }
+
+    fn upload_from(&mut self, src: &mut dyn std::io::Read, remote: &str) -> Result<u64> {
+        let mut reader = src;
+        self.ftp
+            .put_file(remote, &mut reader)
+            .map_err(|e| remote_error(format!("FTP write {}", remote), e))
+    }
 }
 
 impl Drop for FtpBackend {

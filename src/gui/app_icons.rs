@@ -63,15 +63,33 @@ impl IconCache {
 
     pub fn get_thumbnail(&mut self, ctx: &egui::Context, path: &Path, name: &str) -> Option<egui::TextureHandle> {
         let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-        let supported = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"ico"|"psd");
-        if !supported { return None; }
+        let is_img = matches!(ext.as_str(), "png"|"jpg"|"jpeg"|"gif"|"bmp"|"webp"|"tif"|"tiff"|"ico"|"psd");
+        let is_video = matches!(ext.as_str(), "mp4"|"mkv"|"avi"|"mov"|"webm"|"m4v"|"wmv"|"flv");
+        let is_audio = matches!(ext.as_str(), "mp3"|"flac"|"m4a"|"ogg"|"opus"|"aac"|"wav"|"wma");
+        if !is_img && !is_video && !is_audio { return None; }
         let key = format!("thumb:{}", path.display());
         if let Some(v) = self.textures.get(&key) { return v.clone(); }
-        let tex = load_thumbnail(path).map(|(rgba, w, h)| {
-            ctx.load_texture(key.clone(), egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba), egui::TextureOptions::LINEAR)
-        });
-        self.textures.insert(key, tex.clone());
-        tex
+
+        let done_id = egui::Id::new(("thumb_done", &key));
+        if let Some(done_tex) = ctx.data(|d| d.get_temp::<Option<egui::TextureHandle>>(done_id)) {
+            self.textures.insert(key, done_tex.clone());
+            return done_tex;
+        }
+
+        let pending_id = egui::Id::new(("thumb_pending", &key));
+        let already_pending = ctx.data(|d| d.get_temp::<bool>(pending_id)).unwrap_or(false);
+        if !already_pending {
+            ctx.data_mut(|d| d.insert_temp(pending_id, true));
+            enqueue_media_thumb(ThumbJob {
+                ctx: ctx.clone(),
+                path: path.to_path_buf(),
+                key,
+                done_id,
+                is_video,
+                is_image: is_img,
+            });
+        }
+        None
     }
 }
 
@@ -225,6 +243,197 @@ fn load_thumbnail(path: &Path) -> Option<(Vec<u8>, u32, u32)> {
     let img = img.thumbnail(96, 96).to_rgba8();
     let (w, h) = img.dimensions();
     Some((img.into_raw(), w, h))
+}
+
+struct ThumbJob {
+    ctx: egui::Context,
+    path: PathBuf,
+    key: String,
+    done_id: egui::Id,
+    is_video: bool,
+    is_image: bool,
+}
+
+fn enqueue_media_thumb(job: ThumbJob) {
+    use std::sync::{mpsc, Mutex, OnceLock};
+    static TX: OnceLock<mpsc::Sender<ThumbJob>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<ThumbJob>();
+        let rx = std::sync::Arc::new(Mutex::new(rx));
+        for _ in 0..4 {
+            let rx_c = rx.clone();
+            std::thread::spawn(move || loop {
+                let next = {
+                    let guard = rx_c.lock().unwrap();
+                    guard.recv()
+                };
+                let Ok(job) = next else { break; };
+                let tex = if job.is_image {
+                    load_image_thumb(&job.ctx, &job.path, &job.key)
+                } else {
+                    load_media_thumbnail(&job.ctx, &job.path, &job.key, job.is_video)
+                };
+                job.ctx.data_mut(|d| d.insert_temp(job.done_id, tex));
+                job.ctx.request_repaint();
+            });
+        }
+        tx
+    });
+    let _ = tx.send(job);
+}
+
+fn thumb_cache_path(path: &Path) -> Option<PathBuf> {
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let len = meta.len();
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for b in path.to_string_lossy().as_bytes() {
+        hash ^= *b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash ^= mtime;
+    hash = hash.wrapping_mul(0x100000001b3);
+    hash ^= len;
+    hash = hash.wrapping_mul(0x100000001b3);
+
+    let cache_root = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    Some(
+        cache_root
+            .join("rusty-files")
+            .join("thumbs")
+            .join(format!("{:016x}.png", hash)),
+    )
+}
+
+fn load_image_thumb(
+    ctx: &egui::Context,
+    path: &Path,
+    key: &str,
+) -> Option<egui::TextureHandle> {
+    let cache_p = thumb_cache_path(path);
+    if let Some(cached) = cache_p.as_ref().filter(|p| p.exists()) {
+        if let Ok(img) = image::open(cached) {
+            let rgba = img.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            return Some(ctx.load_texture(
+                key.to_string(),
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [w as usize, h as usize],
+                    &rgba.into_raw(),
+                ),
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+    }
+    let (rgba, w, h) = load_thumbnail(path)?;
+    if let Some(cache_p) = cache_p {
+        if let Some(parent) = cache_p.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = image::save_buffer(&cache_p, &rgba, w, h, image::ColorType::Rgba8);
+    }
+    Some(ctx.load_texture(
+        key.to_string(),
+        egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba),
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+fn load_media_thumbnail(
+    ctx: &egui::Context,
+    path: &Path,
+    key: &str,
+    is_video: bool,
+) -> Option<egui::TextureHandle> {
+    if let Some(cache_p) = thumb_cache_path(path) {
+        if cache_p.exists() {
+            if let Ok(img) = image::open(&cache_p) {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                return Some(ctx.load_texture(
+                    key.to_string(),
+                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw()),
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+        }
+    }
+
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_png = std::env::temp_dir().join(format!(
+        "rusty_files_thumb_{}_{}.png",
+        std::process::id(),
+        ts
+    ));
+
+    let ok = if is_video {
+        std::process::Command::new("ffmpegthumbnailer")
+            .args(["-i"])
+            .arg(path)
+            .args(["-o"])
+            .arg(&tmp_png)
+            .args(["-s", "160", "-q", "7"])
+            .status()
+            .map(|s| s.success() && tmp_png.exists())
+            .unwrap_or(false)
+            || std::process::Command::new("ffmpeg")
+                .args(["-y", "-ss", "00:00:01", "-i"])
+                .arg(path)
+                .args(["-frames:v", "1", "-vf", "scale=160:-1", "-loglevel", "quiet"])
+                .arg(&tmp_png)
+                .status()
+                .map(|s| s.success() && tmp_png.exists())
+                .unwrap_or(false)
+            || std::process::Command::new("ffmpeg")
+                .args(["-y", "-i"])
+                .arg(path)
+                .args(["-frames:v", "1", "-vf", "scale=160:-1", "-loglevel", "quiet"])
+                .arg(&tmp_png)
+                .status()
+                .map(|s| s.success() && tmp_png.exists())
+                .unwrap_or(false)
+    } else {
+        std::process::Command::new("ffmpeg")
+            .args(["-y", "-i"])
+            .arg(path)
+            .args(["-an", "-frames:v", "1", "-vf", "scale=160:-1", "-loglevel", "quiet"])
+            .arg(&tmp_png)
+            .status()
+            .map(|s| s.success() && tmp_png.exists())
+            .unwrap_or(false)
+    };
+
+    let tex = if ok {
+        image::open(&tmp_png).ok().map(|img| {
+            let rgba = img.thumbnail(160, 160).to_rgba8();
+            let (w, h) = rgba.dimensions();
+            if let Some(cache_p) = thumb_cache_path(path) {
+                if let Some(parent) = cache_p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = image::save_buffer(&cache_p, &rgba, w, h, image::ColorType::Rgba8);
+            }
+            ctx.load_texture(
+                key.to_string(),
+                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw()),
+                egui::TextureOptions::LINEAR,
+            )
+        })
+    } else {
+        None
+    };
+    let _ = std::fs::remove_file(&tmp_png);
+    tex
 }
 
 fn load_svg(path: &Path) -> Option<(Vec<u8>, u32, u32)> {

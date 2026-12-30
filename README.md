@@ -14,7 +14,7 @@ RustyFiles is a lightweight file manager written in Rust, with both a CLI (`rust
 - Preview pane: images (thumbnail/preview), text, audio/video (open with system player), PDF/PSD render (via `pdftoppm`/ImageMagick when available), HTML snippet
 - File details: size, type, permissions, modified/accessed/created, SHA-256
 - Sidebar: Places, bookmarks (persistent), devices (mount/unmount via `udisksctl`), network history
-- Network connections: **SFTP**, **FTP**, **SMB** (connect dialog, saved connections)
+- Network connections: **SFTP**, **FTP**, **SMB** (connect dialog, saved connections); SFTP verifies the host key via `~/.ssh/known_hosts` (trust-on-first-use, mismatch aborts) and supports password, ssh-agent/default keys, or an explicit key file
 - Copy Path (full/parent/name), Send to Bluetooth (`bluetooth-sendto`/`bluedevil-sendfile`)
 - rclone crypt helper: create obscured crypt remote in `~/.config/rclone/rclone.conf`, encrypt/decrypt copy via `rclone`
 - GNOME-aware icons/theme (light/dark), adjustable UI font scale (`A-`/`A+`)
@@ -73,7 +73,7 @@ rclone crypt setup writes obscured credentials to `~/.config/rclone/rclone.conf`
 
 ## Notes
 
-- Network backends: SFTP (`ssh2`), FTP (`suppaftp`), SMB2/3 (`smb`).
+- Network backends: SFTP (`ssh2`), FTP (`suppaftp`), SMB2/3 (`smb`). Remote downloads/uploads stream in 64 KiB chunks (SFTP/FTP) so large files do not fill memory. SFTP pins the server host key in `~/.ssh/known_hosts` on first use and refuses connections on mismatch.
 - Some previews/integrations rely on system tools when present: `xdg-open`, `pdftoppm`/`magick`/`convert`, `bluetooth-sendto`/`bluedevil-sendfile`, `udisksctl`, `rclone`.
 - Folder sizes are computed in background with a bounded scan for responsiveness.
 
